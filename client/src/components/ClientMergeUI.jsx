@@ -74,8 +74,10 @@ export function MergeModal({ keepId, dupId, onClose, onMerged }) {
         {p && (
           <div className="col" style={{ gap: 12 }}>
             <div className="row" style={{ gap: 10, alignItems: 'stretch', flexWrap: 'wrap' }}>
-              <Side title="✓ Main profile — stays" tone="#16a34a" c={p.keep} />
-              <Side title="✕ Duplicate — removed" tone="#dc2626" c={p.duplicate} />
+              <Side title="✓ Main profile — everything ends up here" tone="#16a34a" c={p.keep} />
+              {/* Was "Duplicate — removed": Highbury read that as "this customer's
+                  data gets deleted" (29 Nov 2026). Nothing is lost; the card folds in. */}
+              <Side title="→ Duplicate — moves into the main profile" tone="#d97706" c={p.duplicate} />
             </div>
             <button onClick={() => setIds({ keep: ids.dup, dup: ids.keep })} disabled={busy} style={{ alignSelf: 'flex-start' }}>
               ⇄ Keep the other one instead
