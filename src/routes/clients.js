@@ -221,17 +221,21 @@ router.get('/', async (req, res) => {
        LEFT JOIN bills        b ON b.appointment_id = a.id
        ${where}
        GROUP BY c.id
-       ORDER BY MAX(a.starts_at) DESC NULLS LAST, c.name ASC
-       LIMIT 500`,
+       ORDER BY MAX(a.starts_at) DESC NULLS LAST, c.name ASC`,
       params,
     );
+    // No LIMIT. Until 29 Nov 2026 this stopped at the 500 most recent clients
+    // (a performance guess from May 2026) and Highbury's Admin → Clients could
+    // not find a client whose last visit was older than that. Every client
+    // belongs in the owner's client list (Korakot: "the 501st client is still
+    // a client"). A few thousand rows is a sub-second query.
     // Cast Postgres numerics / counts to plain JS numbers for the client.
     const clients = rows.map((r) => ({
       ...r,
       total_visits: Number(r.total_visits || 0),
       total_spend:  Number(r.total_spend  || 0),
     }));
-    res.json({ clients });
+    res.json({ clients, total: clients.length });
   } catch (err) {
     console.error('[clients] list', err);
     res.status(500).json({ error: 'server error' });

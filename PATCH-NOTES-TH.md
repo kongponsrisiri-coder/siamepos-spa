@@ -5,6 +5,24 @@
 
 ---
 
+## อัปเดต — 29 พฤศจิกายน 2026 — Admin → Clients แสดงลูกค้าทุกคน
+
+* หน้า Admin → Clients เคยโหลดเฉพาะลูกค้า **500 คนล่าสุด** — ลูกค้าที่มาครั้งสุดท้ายนานแล้ว (เช่น Andrew Clark) จึงไม่อยู่ในรายการและค้นหาไม่เจอ ทั้งที่แท็บ Clients ด้านหน้าหาเจอ ตัวเลข VIP/Regular/New/Lapsed ก็รวมได้แค่ 500 ด้วย
+* ตอนนี้ไม่มีเพดานแล้ว รายการและตัวเลขรวม**ลูกค้าทุกคน** ค้นหาเจอทุกคน
+* หน้าต่างรวมโปรไฟล์: เปลี่ยนคำจาก "Duplicate — removed" เป็น **"Duplicate — moves into the main profile"** เพราะคำเดิมอ่านเหมือนข้อมูลลูกค้าจะถูกลบ (ไม่มีอะไรหาย ทุกอย่างย้ายไปโปรไฟล์หลัก)
+
+**สิ่งที่ร้านต้องทำ:** กด Ctrl + Shift + R หนึ่งครั้ง
+
+### English
+
+* Admin → Clients loaded only the **500 most recent clients**, so a client whose last visit was a while ago (Andrew Clark) was not in the list and could not be found there, even though the front Clients tab found him. The VIP/Regular/New/Lapsed numbers only added up to 500 too.
+* The cap is gone. The list and the numbers now cover **every client**, and search finds everyone.
+* Merge window: "Duplicate — removed" now reads **"Duplicate — moves into the main profile"**. The old wording read as if the customer's data were deleted. Nothing is lost; everything moves to the main profile.
+
+**What you need to do:** press Ctrl + Shift + R once.
+
+---
+
 ## อัปเดต — 29 พฤศจิกายน 2026 — บัตรสะสมแต้ม: นับการมาใช้บริการย้อนหลังได้ (Count past visits)
 
 * เดิมบัตรสะสมแต้มเริ่มนับจาก **0 ในวันที่เปิดใช้** — ลูกค้าประจำที่มาก่อนหน้านั้นไม่ได้แต้ม
