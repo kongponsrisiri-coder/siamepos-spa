@@ -5,8 +5,9 @@
 // ── The model ──────────────────────────────────────────────────────────────
 // A "visit" = a PAID bill for a DIRECT booking. Treatwell/Fresha-sourced
 // appointments never earn a stamp (deliberate channel-shift incentive: "book
-// direct and every visit counts"). Counting starts at zero on launch day —
-// history is not back-counted.
+// direct and every visit counts"). Counting starts at zero on launch day;
+// the owner can count the paid visits before that once, with a preview
+// (backfill — SPA-LOYALTY-BACKFILL-001, Settings → Loyalty → Count past visits).
 //
 // The scheme is a LADDER of reward tiers, configured per spa in settings:
 //   loyalty_enabled            '1' | '0'            (default off)
@@ -180,7 +181,7 @@ async function writeEvent(ev, db) {
 // Never throws — a loyalty hiccup must not break taking payment.
 // Returns the earn outcome (or null when the visit didn't qualify) so the
 // caller can surface "visit 7 — 3 more to go" on the payment response.
-async function recordEarnForBill(billId, { staffId = null } = {}) {
+async function recordEarnForBill(billId, { staffId = null, silent = false } = {}) {
   try {
     const cfg = await getConfig();
     if (!cfg.enabled) return null;
@@ -237,7 +238,7 @@ async function recordEarnForBill(billId, { staffId = null } = {}) {
       client.release();
     }
 
-    await afterLocalEvent(eventId);
+    await afterLocalEvent(eventId, { silent });
     const status = await getStatus(bill.client_id);
     return { event_id: eventId, visit_number: ev.visit_number, rolled: ev.visits_after === 0, status };
   } catch (err) {
@@ -447,12 +448,93 @@ async function revokeEventList(origEvents, { staffId, undoBillId, checkDone }) {
 // ── After an event lands LOCALLY ───────────────────────────────────────────
 // Local till → enqueue for the sync drain (the CLOUD then emails/pushes when
 // it arrives). Cloud → fire the notifications right here.
-async function afterLocalEvent(eventId) {
+async function afterLocalEvent(eventId, { silent = false } = {}) {
   if (IS_LOCAL) {
     await offlineQueue.enqueue('loyalty_event', { localId: eventId });
     return;
   }
+  if (silent) return;   // back-counting history: no progress email per old visit
   notifyForEvent(eventId).catch((e) => console.error('[loyalty] notify failed:', e.message));
+}
+
+// ── Count past visits (SPA-LOYALTY-BACKFILL-001) ───────────────────────────
+// Highbury turned the card on in Nov 2026, months after go-live, and asked for
+// the visits before that to count ("ช่วยทำให้รวมย้อนหลังได้มั้ยคะ"). The
+// original design started every card at zero on launch day; this gives the
+// owner a previewed, one-off way to stamp the history instead.
+//
+// Same rules as a live earn — paid bill, direct booking (never Treatwell /
+// Fresha / a block), at or above the minimum spend, one stamp per bill — it
+// simply replays recordEarnForBill over the paid bills in date order. Silent:
+// a regular with 12 old visits must not get 12 progress emails. Idempotent:
+// bills that already earned are skipped, so running it twice adds nothing
+// and a crash half-way is finished by running it again.
+//
+// dryRun (the default) only counts. Cloud only: a desktop till's history is
+// partial and its synced events would make the cloud send the emails anyway.
+async function backfill({ from, to = null, dryRun = true, staffId = null } = {}) {
+  const bad = (msg) => { const e = new Error(msg); e.status = 400; return e; };
+  if (IS_LOCAL) throw bad('Count past visits from the web till, not the desktop till');
+  const cfg = await getConfig();
+  if (!cfg.enabled) throw bad('Turn the loyalty card on first');
+  if (!from || !/^\d{4}-\d{2}-\d{2}$/.test(String(from)) || Number.isNaN(Date.parse(from))) throw bad('A start date is required (YYYY-MM-DD)');
+  if (to && (!/^\d{4}-\d{2}-\d{2}$/.test(String(to)) || Number.isNaN(Date.parse(to)))) throw bad('End date must be YYYY-MM-DD');
+
+  const params = [from, cfg.minSpend, [...NON_EARNING_SOURCES]];
+  let toClause = '';
+  if (to) { params.push(to); toClause = `AND COALESCE(b.closed_at, a.starts_at) < ($${params.length}::date + 1)`; }
+  const { rows } = await pool.query(
+    `SELECT b.id AS bill_id, a.client_id, c.name, c.loyalty_visits
+       FROM bills b
+       JOIN appointments a ON a.id = b.appointment_id
+       JOIN clients c      ON c.id = a.client_id
+      WHERE b.payment_status = 'paid'
+        AND COALESCE(b.closed_at, a.starts_at) >= $1::date
+        ${toClause}
+        AND NOT (LOWER(COALESCE(a.source, '')) = ANY($3::text[]))
+        AND b.subtotal >= $2
+        AND NOT EXISTS (SELECT 1 FROM loyalty_events e WHERE e.bill_id = b.id AND e.type = 'earn')
+      ORDER BY COALESCE(b.closed_at, a.starts_at), b.id`,
+    params,
+  );
+
+  const byClient = new Map();
+  for (const r of rows) {
+    if (!byClient.has(r.client_id)) byClient.set(r.client_id, { client_id: r.client_id, name: r.name, before: Number(r.loyalty_visits || 0), adds: 0 });
+    byClient.get(r.client_id).adds++;
+  }
+  const firstTier = cfg.tiers.length ? Number(cfg.tiers[0].at_visit) : null;
+  const clients = [...byClient.values()]
+    .map((c) => ({ ...c, after: c.before + c.adds, reward_ready: firstTier != null && c.before + c.adds >= firstTier }))
+    .sort((a, b) => b.adds - a.adds || String(a.name).localeCompare(String(b.name)));
+  const summary = {
+    from, to,
+    visits: rows.length,
+    clients: clients.length,
+    reward_ready: clients.filter((c) => c.reward_ready).length,
+    rows: clients.slice(0, 300),
+  };
+  if (dryRun) return { dry_run: true, ...summary };
+
+  let added = 0, skipped = 0;
+  for (const r of rows) {
+    const res = await recordEarnForBill(r.bill_id, { staffId, silent: true });
+    if (res) added++; else skipped++;
+  }
+  // One Wallet refresh per customer (not per old visit) so a card in Apple
+  // Wallet shows the new count. Best effort — no keys means no pass anyway.
+  try {
+    const { bumpLoyaltyPass } = require('./walletPush');
+    for (const c of clients) await bumpLoyaltyPass(c.client_id).catch(() => {});
+  } catch { /* wallet not configured */ }
+  if (added > 0) {   // a no-op re-run must not erase the record of the real one
+    await pool.query(
+      `INSERT INTO settings (key, value) VALUES ('loyalty_backfilled_at', $1)
+       ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`,
+      [JSON.stringify({ at: new Date().toISOString(), from, to, visits: added, clients: clients.length, by: staffId })],
+    );
+  }
+  return { dry_run: false, ...summary, added, skipped };
 }
 
 // ── Cloud-side apply for a synced event (called from sync.js /push) ────────
@@ -521,6 +603,7 @@ module.exports = {
   getConfig,
   getStatus,
   recordEarnForBill,
+  backfill,
   redeemTier,
   revokeForBill,
   revokeEventsById,

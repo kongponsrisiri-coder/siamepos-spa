@@ -5,6 +5,26 @@
 
 ---
 
+## อัปเดต — 29 พฤศจิกายน 2026 — บัตรสะสมแต้ม: นับการมาใช้บริการย้อนหลังได้ (Count past visits)
+
+* เดิมบัตรสะสมแต้มเริ่มนับจาก **0 ในวันที่เปิดใช้** — ลูกค้าประจำที่มาก่อนหน้านั้นไม่ได้แต้ม
+* ตอนนี้เจ้าของร้าน (admin) ไปที่ **Admin → Settings → ⭐ Loyalty card → Count past visits** เลือกวันที่เริ่มนับ กด **Preview** ระบบจะบอกก่อนว่าจะเพิ่มกี่ครั้ง ให้ลูกค้ากี่คน และมีกี่คนที่จะได้รางวัลทันที แล้วค่อยกด **✓ Add … stamps now**
+* กติกาเหมือนการนับปกติ: นับเฉพาะ**บิลที่จ่ายแล้ว** ของการจอง**ตรงกับร้าน** (ไม่นับ Treatwell/Fresha) และยอดถึงขั้นต่ำที่ตั้งไว้ — บิลหนึ่งนับได้ครั้งเดียว กดซ้ำไม่เพิ่ม
+* ลูกค้าจะ**ไม่ได้รับอีเมล**จากแต้มย้อนหลัง (ไม่งั้นลูกค้าประจำจะได้อีเมล 12 ฉบับรวด)
+
+**สิ่งที่ร้านต้องทำ:** กด Ctrl + Shift + R หนึ่งครั้ง แล้วให้เจ้าของร้านเข้าไปกด Preview ที่ Settings
+
+### English
+
+* The loyalty card used to start counting from **zero on the day it was turned on**, so regulars from before got no stamps.
+* Now the owner (admin) goes to **Admin → Settings → ⭐ Loyalty card → Count past visits**, picks a start date and presses **Preview**. The till says how many visits it would add, for how many customers, and how many would have a reward waiting straight away. Then press **✓ Add … stamps now**.
+* Same rules as a live visit: only **paid bills** on **direct bookings** (not Treatwell/Fresha), at or above the minimum spend. Each bill counts once; pressing it twice adds nothing.
+* Customers get **no email** for these stamps.
+
+**What you need to do:** press Ctrl + Shift + R once, then the owner presses Preview in Settings.
+
+---
+
 ## อัปเดต — 29 พฤศจิกายน 2026 — ลูกค้า Treatwell ที่จ่ายล่วงหน้า หน้าชำระเงินบอกชัดว่า "ไม่ต้องเก็บเงิน £0"
 
 * ลูกค้าที่**จ่ายเต็มบน Treatwell แล้ว** หน้าชำระเงินเคยโชว์ยอดเต็ม (เช่น £45) เป็น Total ทำให้พนักงานไม่กล้าปิดบิล

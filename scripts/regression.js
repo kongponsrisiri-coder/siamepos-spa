@@ -20,6 +20,7 @@
  *   restart   a deploy changes nothing the shop set up (rota, rooms, settings…)
  *   moves     drag / edit / swap, rooms, the refusals that must still happen
  *   checkout  every payment method + the reports count it in the right place
+ *   loyalty   paid direct visits earn, marketplace/small/unpaid don't, past visits count once
  *   treatwell a real email → booking with the right length and paid state
  *   + the existing parser tests (test/*.test.js) and client merge (test/merge/merge-e2e.js)
  * Not covered here: the offline desktop till (needs Electron — see test/merge/README.md).

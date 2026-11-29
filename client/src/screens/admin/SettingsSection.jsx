@@ -54,7 +54,7 @@ export default function SettingsSection() {
 
       <BrandingCard settings={settings} save={save} busy={busy} />
 
-      <LoyaltyCard settings={settings} save={save} busy={busy} />
+      <LoyaltyCard settings={settings} save={save} busy={busy} reload={load} />
 
       <AppUpdatesCard />
 
@@ -166,7 +166,7 @@ function BrandingCard({ settings, save, busy }) {
 // The reward ladder is fully spa-configurable: any number of tiers, each
 // "at visit N → reward", with an optional £ value that auto-applies as a
 // bill discount when redeemed at checkout.
-function LoyaltyCard({ settings, save, busy }) {
+function LoyaltyCard({ settings, save, busy, reload }) {
   const enabled = settings.loyalty_enabled === '1' || settings.loyalty_enabled === 'true';
   const repeat = settings.loyalty_repeat_after_last == null
     ? true
@@ -276,6 +276,101 @@ function LoyaltyCard({ settings, save, busy }) {
           )}
         </div>
       </div>
+
+      {enabled && <PastVisits settings={settings} reload={reload} />}
+    </div>
+  );
+}
+
+// ── Count past visits (SPA-LOYALTY-BACKFILL-001) ────────────────────
+// For a shop that turns the card on after it has been open a while
+// (Highbury, Nov 2026): stamp the paid visits already in the till, from a
+// date the owner picks. Preview first; the real run is a second tap.
+function PastVisits({ settings, reload }) {
+  const [from, setFrom] = useState('');
+  const [preview, setPreview] = useState(null);
+  const [result, setResult] = useState(null);
+  const [busy, setBusy] = useState(false);
+  const [err, setErr] = useState('');
+  let last = null;
+  try { last = settings.loyalty_backfilled_at ? JSON.parse(settings.loyalty_backfilled_at) : null; } catch { last = null; }
+
+  async function run(dry) {
+    setBusy(true); setErr('');
+    try {
+      const r = await api.post('/loyalty/backfill', { from, dry_run: dry });
+      if (dry) { setPreview(r); setResult(null); }
+      else { setResult(r); setPreview(null); reload && reload(); }
+    } catch (e) {
+      setErr(e.data?.error || e.message || 'Could not count past visits');
+    } finally { setBusy(false); }
+  }
+
+  const fmt = (iso) => { try { return new Date(iso).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' }); } catch { return iso; } };
+
+  return (
+    <div style={{ marginTop: 14, borderTop: '1px dashed #d4d4d8', paddingTop: 12 }}>
+      <label style={bLbl}>Count past visits</label>
+      <div className="muted" style={{ fontSize: 12, lineHeight: 1.5, marginBottom: 8 }}>
+        Turned the card on after you had been open a while? Count the paid visits already in the till from a date
+        you choose. Same rules as a live visit: a paid bill, booked direct (not Treatwell/Fresha), at or above the
+        minimum spend. Each bill counts once, so running this twice adds nothing. Customers don't get an email for
+        these stamps.
+      </div>
+      {last && (
+        <div style={{ fontSize: 12, color: '#166534', marginBottom: 8 }}>
+          ✓ Past visits counted on {fmt(last.at)} — {last.visits} stamp{last.visits === 1 ? '' : 's'} from {fmt(last.from)} onwards.
+          Running again only adds bills that are not counted yet.
+        </div>
+      )}
+      <div className="row" style={{ gap: 8, alignItems: 'center', flexWrap: 'wrap' }}>
+        <span className="muted" style={{ fontSize: 13 }}>Count paid visits from</span>
+        <input type="date" value={from} onChange={(e) => { setFrom(e.target.value); setPreview(null); setResult(null); }} style={{ width: 170 }} />
+        <button onClick={() => run(true)} disabled={busy || !from}>{busy && !preview ? '…' : 'Preview'}</button>
+      </div>
+      {err && <div style={{ color: '#b91c1c', fontSize: 13, marginTop: 6 }}>{err}</div>}
+
+      {preview && (
+        <div style={{ marginTop: 10, background: '#f8fafc', border: '1px solid #e2e8f0', borderRadius: 10, padding: 12 }}>
+          {preview.visits === 0 ? (
+            <div style={{ fontSize: 14 }}>Nothing to add — every paid direct visit since {fmt(from)} is already counted.</div>
+          ) : (
+            <>
+              <div style={{ fontSize: 15, fontWeight: 700 }}>
+                {preview.visits} visit{preview.visits === 1 ? '' : 's'} for {preview.clients} customer{preview.clients === 1 ? '' : 's'} would be added
+              </div>
+              <div className="muted" style={{ fontSize: 13, marginTop: 2 }}>
+                {preview.reward_ready} customer{preview.reward_ready === 1 ? '' : 's'} would have a reward waiting straight away.
+              </div>
+              <table style={{ width: '100%', fontSize: 13, marginTop: 8, borderCollapse: 'collapse' }}>
+                <tbody>
+                  {preview.rows.slice(0, 12).map((r) => (
+                    <tr key={r.client_id} style={{ borderTop: '1px solid #e2e8f0' }}>
+                      <td style={{ padding: '4px 0' }}>{r.name}</td>
+                      <td style={{ textAlign: 'right', whiteSpace: 'nowrap' }}>{r.before} → <strong>{r.after}</strong> visit{r.after === 1 ? '' : 's'}{r.reward_ready ? ' 🎁' : ''}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+              {preview.rows.length > 12 && <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>…and {preview.rows.length - 12} more customers</div>}
+              <div className="row" style={{ gap: 10, alignItems: 'center', marginTop: 10, flexWrap: 'wrap' }}>
+                <button className="primary" disabled={busy} onClick={() => run(false)}
+                  style={{ background: '#16a34a', borderColor: '#16a34a' }}>
+                  {busy ? '…' : `✓ Add ${preview.visits} stamp${preview.visits === 1 ? '' : 's'} now`}
+                </button>
+                <span className="muted" style={{ fontSize: 12 }}>Stamps are added to each customer's card for good. Check the list first.</span>
+              </div>
+            </>
+          )}
+        </div>
+      )}
+
+      {result && (
+        <div style={{ marginTop: 10, background: '#dcfce7', border: '1px solid #86efac', borderRadius: 10, padding: 12, fontSize: 14, fontWeight: 600, color: '#166534' }}>
+          ✓ Added {result.added} stamp{result.added === 1 ? '' : 's'} for {result.clients} customer{result.clients === 1 ? '' : 's'}.
+          {result.reward_ready > 0 && <> {result.reward_ready} now {result.reward_ready === 1 ? 'has' : 'have'} a reward waiting — it shows at their next checkout.</>}
+        </div>
+      )}
     </div>
   );
 }

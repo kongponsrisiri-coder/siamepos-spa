@@ -60,6 +60,26 @@ router.post('/redeem', requireRole('admin', 'manager', 'reception'), async (req,
   }
 });
 
+// SPA-LOYALTY-BACKFILL-001 — count the paid visits from before the card was
+// turned on. Owner only: it hands out rewards. dry_run defaults to TRUE; the
+// UI previews first and sends dry_run:false only from the confirm button.
+router.post('/backfill', requireRole('admin'), async (req, res) => {
+  const { from, to, dry_run } = req.body || {};
+  try {
+    const r = await loyaltyService.backfill({
+      from, to: to || null,
+      dryRun: dry_run !== false,
+      staffId: req.staff?.id || null,
+    });
+    if (!r.dry_run) console.log(`[loyalty] past visits counted by staff id=${req.staff?.id}: ${r.added} stamps for ${r.clients} clients from ${from}${to ? ` to ${to}` : ''}`);
+    res.json({ ok: true, ...r });
+  } catch (err) {
+    if (err.status) return res.status(err.status).json({ error: err.message });
+    console.error('[loyalty] backfill', err);
+    res.status(500).json({ error: 'server error' });
+  }
+});
+
 router.get('/events', async (req, res) => {
   const clientId = Number(req.query.client_id);
   if (!Number.isInteger(clientId) || clientId <= 0) {
