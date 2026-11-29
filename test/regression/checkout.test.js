@@ -53,6 +53,26 @@ const { pool, ok } = h;
   const z = await api.j(`/api/reports/z-report?date=${today}`);
   ok('Z report opens', z.s === 200, z.b);
 
+  console.log('Treatwell prepaid (SPA-TREATWELL-PREPAID-001):');
+  // The shop's own catch-all treatment is priced £0; the email price (£45) is the bill.
+  const tw0 = await h.treatment(`TW prepaid 30 mins ${h.tag}`, 30, 0);
+  const twa = (await pool.query(
+    `INSERT INTO appointments (client_id, treatment_id, therapist_id, starts_at, ends_at, status, source, price_at_booking, treatwell_payment_type)
+     VALUES ($1, $2, $3, now(), now() + interval '30 min', 'booked', 'treatwell', 45, 'full') RETURNING id`, [c, tw0, th])).rows[0].id;
+  r = await api.j('/api/bills', { method: 'POST', body: { appointment_id: twa } });
+  const twb = r.b?.bill;
+  ok('bill shows Treatwell price £45, not the £0 treatment', twb && Number(twb.total) === 45, r.b);
+  r = await api.j(`/api/bills/${twb.id}/pay`, { method: 'POST', body: { method: 'treatwell' } });
+  ok('tap Treatwell closes the prepaid bill', r.s === 200 && r.b?.bill?.payment_status === 'paid', r.b);
+  const twAfter = await money();
+  ok('Trading: Treatwell +£45, cash unchanged', Math.round((twAfter.treatwell || 0) - (after.treatwell || 0)) === 45 && diff('cash') === Math.round((twAfter.cash || 0) - (before.cash || 0)), twAfter);
+  const twu = (await pool.query(
+    `INSERT INTO appointments (client_id, treatment_id, therapist_id, starts_at, ends_at, status, source, price_at_booking, treatwell_payment_type)
+     VALUES ($1, $2, $3, now(), now() + interval '30 min', 'booked', 'treatwell', 45, 'unpaid') RETURNING id`, [c, tw0, th])).rows[0].id;
+  const twub = (await api.j('/api/bills', { method: 'POST', body: { appointment_id: twu } })).b?.bill;
+  r = await api.j(`/api/bills/${twub.id}/pay`, { method: 'POST', body: { method: 'treatwell' } });
+  ok('Treatwell UNPAID booking refuses the Treatwell button (collect at till)', r.s === 409, r.b);
+
   console.log('Deposits and vouchers:');
   const da = (await pool.query(
     `INSERT INTO appointments (client_id, treatment_id, therapist_id, starts_at, ends_at, status, source, price_at_booking)
