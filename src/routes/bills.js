@@ -11,6 +11,19 @@ const loyaltyService = require('../services/loyaltyService'); // SPA-LOYALTY-001
 
 const router = express.Router();
 
+// SPA-TW-PREPAID-DUE-001 — a marketplace booking the customer paid IN FULL on
+// Treatwell/Fresha owes nothing at the till. Highbury (29 Nov 2026): the bill
+// still showed £45 as the total, staff would not close it. The prepaid amount
+// (price_at_booking, which the import takes from the email) is credited like
+// an online deposit: the till collects only extras (products, tip), and the
+// prepaid part is recorded under 'treatwell'/'fresha' so reports keep it.
+function marketplaceCredit(row, billTotal) {
+  const src = String(row.source || '').toLowerCase();
+  if (!['treatwell', 'fresha'].includes(src) || row.treatwell_payment_type !== 'full') return { src: null, amount: 0 };
+  const p = Number(row.price_at_booking || 0);
+  return { src, amount: +Math.min(Math.max(0, p), Number(billTotal) || 0).toFixed(2) };
+}
+
 // ── SEPOS-SPA-RECEIPT-001 — printable / emailable (VAT) receipt ─────────────
 async function getSettings() {
   const { rows } = await pool.query('SELECT key, value FROM settings');
@@ -337,7 +350,8 @@ router.post('/:id/pay', async (req, res) => {
     // SPA-PAY-001: the frontend's SplitPaymentModal receives `balance`
     // (total − deposit) so the operator only enters the till portion.
     const totalRes = await pool.query(
-      `SELECT b.total, COALESCE(a.deposit_amount, 0) AS deposit_amount
+      `SELECT b.total, COALESCE(a.deposit_amount, 0) AS deposit_amount,
+              a.source, a.treatwell_payment_type, a.price_at_booking
        FROM bills b JOIN appointments a ON a.id = b.appointment_id
        WHERE b.id = $1`,
       [id],
@@ -345,11 +359,14 @@ router.post('/:id/pay', async (req, res) => {
     if (!totalRes.rows[0]) return res.status(404).json({ error: 'not found' });
     const billTotal     = Number(totalRes.rows[0].total);
     const depositAmount = Number(totalRes.rows[0].deposit_amount || 0);
-    const expectedSum   = +(billTotal - depositAmount).toFixed(2);
+    const mktPre        = marketplaceCredit(totalRes.rows[0], billTotal).amount;   // SPA-TW-PREPAID-DUE-001
+    const expectedSum   = +Math.max(0, billTotal - depositAmount - mktPre).toFixed(2);
     const sum = +clean.reduce((s, p) => s + p.amount, 0).toFixed(2);
     if (Math.abs(sum - expectedSum) > 0.01) {
       return res.status(400).json({
-        error: depositAmount > 0
+        error: mktPre > 0
+          ? `split_payments sum £${sum.toFixed(2)} should equal the till balance £${expectedSum.toFixed(2)} (£${mktPre.toFixed(2)} already paid on ${totalRes.rows[0].source})`
+          : depositAmount > 0
           ? `split_payments sum £${sum.toFixed(2)} should equal balance £${expectedSum.toFixed(2)} (deposit £${depositAmount.toFixed(2)} pre-paid online)`
           : `split_payments sum £${sum.toFixed(2)} does not match bill total £${billTotal.toFixed(2)}`,
       });
@@ -368,7 +385,7 @@ router.post('/:id/pay', async (req, res) => {
       `SELECT b.total, b.subtotal, COALESCE(b.discount, 0) AS discount,
               COALESCE(b.tip, 0) AS tip, b.discount_reason, b.appointment_id,
               COALESCE(a.deposit_amount, 0) AS deposit_amount,
-              a.treatwell_payment_type
+              a.treatwell_payment_type, a.source, a.price_at_booking
        FROM bills b JOIN appointments a ON a.id = b.appointment_id
        WHERE b.id = $1`,
       [id],
@@ -376,6 +393,23 @@ router.post('/:id/pay', async (req, res) => {
     if (!billRow.rows[0]) return res.status(404).json({ error: 'not found' });
     const depositAmount = Number(billRow.rows[0].deposit_amount || 0);
     const billTotal   = Number(billRow.rows[0].total);
+    const mkt         = marketplaceCredit(billRow.rows[0], billTotal);   // SPA-TW-PREPAID-DUE-001
+
+    // SPA-TW-PREPAID-DUE-001 — closing as 'treatwell' covers ONLY what Treatwell
+    // paid. Extras (a product, a tip) are till money: refuse so they are never
+    // silently booked to Treatwell. The till takes them by cash/card and the
+    // prepaid part is credited automatically below.
+    if (mkt.amount > 0 && method === mkt.src) {
+      const extra = +Math.max(0, billTotal - depositAmount - mkt.amount).toFixed(2);
+      if (extra > 0.009) {
+        const mktName = mkt.src === 'fresha' ? 'Fresha' : 'Treatwell';
+        return res.status(409).json({
+          error: `${mktName} paid £${mkt.amount.toFixed(2)} — £${extra.toFixed(2)} extra is still due at the till. Take it by cash or card; the ${mktName} part is credited automatically.`,
+          code: 'marketplace_extra_due',
+          still_due: extra,
+        });
+      }
+    }
 
     // SPA-TREATWELL-UNPAID-001 — refuse-to-close guard for pay-at-venue
     // marketplace bookings. Treatwell sends repeat-customer bookings as
@@ -462,26 +496,33 @@ router.post('/:id/pay', async (req, res) => {
 
     // SPA-PAY-001 — auto-credit any online deposit (composes with the credit
     // above; the deposit reduces whatever is still collectible today).
-    if (depositAmount > 0 && effectiveMethod !== 'split' && effectiveMethod !== 'external') {
+    // SPA-TW-PREPAID-DUE-001 — the marketplace prepaid amount is a second credit
+    // of the same kind. Each credit becomes its own row in the breakdown, so
+    // reports attribute it correctly, and the chosen method covers the rest.
+    const credits = [];
+    if (depositAmount > 0) credits.push({ method: 'deposit', amount: depositAmount });
+    if (mkt.amount > 0 && effectiveMethod !== mkt.src && effectiveMethod !== 'external') credits.push({ method: mkt.src, amount: mkt.amount });
+    if (credits.length && effectiveMethod !== 'split' && effectiveMethod !== 'external') {
       const innerMethod = effectiveMethod;
-      const balance = +(newTotal - depositAmount).toFixed(2);
-      effectiveMethod = 'split';
-      effectiveSplit = JSON.stringify(
-        balance > 0
-          ? [
-              { method: 'deposit',    amount: depositAmount },
-              { method: innerMethod,  amount: balance },
-            ]
-          : [{ method: 'deposit', amount: newTotal }],
-      );
-    } else if (depositAmount > 0 && effectiveMethod === 'split') {
-      // Sum was already validated above against billTotal − depositAmount.
-      // Just prepend the deposit row so it appears in the split breakdown.
+      const creditSum = +credits.reduce((t, c) => t + c.amount, 0).toFixed(2);
+      const balance = +(newTotal - creditSum).toFixed(2);
+      if (balance > 0) {
+        effectiveMethod = 'split';
+        effectiveSplit = JSON.stringify([...credits, { method: innerMethod, amount: balance }]);
+      } else if (credits.length === 1 && credits[0].method !== 'deposit') {
+        // Fully covered by the marketplace: the bill closes as that method,
+        // exactly as a one-tap Treatwell close always has (till took £0).
+        effectiveMethod = credits[0].method;
+        effectiveSplit  = null;
+      } else {
+        effectiveMethod = 'split';
+        effectiveSplit = JSON.stringify(credits.length === 1 ? [{ method: 'deposit', amount: newTotal }] : credits);
+      }
+    } else if (credits.length && effectiveMethod === 'split') {
+      // Sum was already validated above against total − credits.
+      // Just prepend the credit rows so they appear in the split breakdown.
       const cleanRows = JSON.parse(effectiveSplit || '[]');
-      effectiveSplit = JSON.stringify([
-        { method: 'deposit', amount: depositAmount },
-        ...cleanRows,
-      ]);
+      effectiveSplit = JSON.stringify([...credits, ...cleanRows]);
     }
 
     const { rows } = await pool.query(

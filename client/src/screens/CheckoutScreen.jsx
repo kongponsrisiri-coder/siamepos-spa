@@ -161,12 +161,12 @@ export default function CheckoutScreen() {
     const mktName = { treatwell: 'Treatwell', fresha: 'Fresha' }[method];
     const amountText = mktName
       ? (appt.treatwell_payment_type === 'full'
-          ? `close this bill as paid by ${label}? (Till takes £0; ${mktName} settles to your account)`
+          ? `close this bill? Nothing to take at the till — ${fmtMoney(mktPrepaid || total)} was paid on ${mktName}.`
           // SPA-TREATWELL-PREPAID-002 — not confirmed as prepaid: make staff check first.
           : `close this bill as paid by ${label}?\n\n⚠️ ${mktName}'s email did NOT confirm this booking is prepaid. Only press OK if ${mktName} Connect shows it as PREPAID — if it says Unpaid, press Cancel and collect ${fmtMoney(balance)} by Cash or Card.`)
       : method === 'bank_transfer'
         ? `record ${fmtMoney(balance)} paid by BANK TRANSFER and close this bill?\n\nOnly press OK once the money has arrived in the shop's bank account.`
-        : `take ${fmtMoney(balance)} by ${label} and close this bill?`;
+        : `take ${fmtMoney(balance)} by ${label} and close this bill?${mktPrepaid > 0 ? ` (${fmtMoney(mktPrepaid)} already paid on ${mktLabel})` : ''}`;
     if (!confirm(`Confirm: ${amountText}`)) return;
     pay(method);
   }
@@ -428,7 +428,13 @@ export default function CheckoutScreen() {
   // pre-credited. The operator only needs to collect `balance` at the
   // till; the backend auto-records the deposit portion in split_payments.
   const depositPaid = Number(appt.deposit_amount || 0);
-  const balance = +Math.max(0, total - depositPaid).toFixed(2);
+  // SPA-TW-PREPAID-DUE-001 — paid IN FULL on Treatwell/Fresha: that money is
+  // already the shop's (minus commission). The till collects only extras.
+  const mktLabel = String(appt.source || '').toLowerCase() === 'fresha' ? 'Fresha' : 'Treatwell';
+  const mktPrepaid = ['treatwell', 'fresha'].includes(String(appt.source || '').toLowerCase()) && appt.treatwell_payment_type === 'full'
+    ? +Math.min(Math.max(0, Number(appt.price_at_booking || 0)), total).toFixed(2)
+    : 0;
+  const balance = +Math.max(0, total - depositPaid - mktPrepaid).toFixed(2);
   const paid = bill.payment_status === 'paid';
 
   return (
@@ -515,15 +521,23 @@ export default function CheckoutScreen() {
             <span>Total</span><span>{fmtMoney(total)}</span>
           </div>
           {depositPaid > 0 && (
-            <>
-              <div className="row" style={{ justifyContent: 'space-between', marginTop: 8, color: '#16a34a', fontSize: 14 }}>
-                <span>💳 Deposit paid online <span style={{ color: 'var(--muted, #64748b)', fontSize: 12 }}>(already in Stripe — collected when they booked)</span></span>
-                <span>− {fmtMoney(depositPaid)}</span>
-              </div>
-              <div className="row" style={{ justifyContent: 'space-between', marginTop: 10, fontWeight: 700, fontSize: 20, background: '#fdf6ec', border: '1px solid #e0c884', borderRadius: 8, padding: '10px 14px', color: '#1e3a6e' }}>
-                <span>Balance due now</span><span>{fmtMoney(balance)}</span>
-              </div>
-            </>
+            <div className="row" style={{ justifyContent: 'space-between', marginTop: 8, color: '#16a34a', fontSize: 14 }}>
+              <span>💳 Deposit paid online <span style={{ color: 'var(--muted, #64748b)', fontSize: 12 }}>(already in Stripe — collected when they booked)</span></span>
+              <span>− {fmtMoney(depositPaid)}</span>
+            </div>
+          )}
+          {/* SPA-TW-PREPAID-DUE-001 — the marketplace prepaid amount is already the shop's. */}
+          {mktPrepaid > 0 && (
+            <div className="row" style={{ justifyContent: 'space-between', marginTop: 8, color: '#16a34a', fontSize: 14 }}>
+              <span>🌐 Paid on {mktLabel} <span style={{ color: 'var(--muted, #64748b)', fontSize: 12 }}>(prepaid when they booked — {mktLabel} pays you minus commission)</span></span>
+              <span>− {fmtMoney(mktPrepaid)}</span>
+            </div>
+          )}
+          {(depositPaid > 0 || mktPrepaid > 0) && (
+            <div className="row" style={{ justifyContent: 'space-between', marginTop: 10, fontWeight: 700, fontSize: 20, borderRadius: 8, padding: '10px 14px',
+              background: balance > 0 ? '#fdf6ec' : '#dcfce7', border: balance > 0 ? '1px solid #e0c884' : '1px solid #86efac', color: balance > 0 ? '#1e3a6e' : '#14532d' }}>
+              <span>To pay at till</span><span>{fmtMoney(balance)}</span>
+            </div>
           )}
         </div>
 
@@ -650,6 +664,9 @@ export default function CheckoutScreen() {
                     } else if (appt.treatwell_payment_type === 'partial') {
                       setShowTreatwell(true);
                       setTreatwellAmount(String(total.toFixed(2)));
+                    } else if (mktPrepaid > 0 && balance > 0.009) {
+                      // SPA-TW-PREPAID-DUE-001 — extras (products, tip) are till money.
+                      setError(`Treatwell paid ${fmtMoney(mktPrepaid)} — ${fmtMoney(balance)} extra is still due. Take it by Cash or Card; the Treatwell part is credited automatically.`);
                     } else {
                       payConfirm('treatwell', 'TREATWELL');
                     }
@@ -671,6 +688,9 @@ export default function CheckoutScreen() {
                     } else if (appt.treatwell_payment_type === 'partial') {
                       setShowTreatwell(true);
                       setTreatwellAmount(String(total.toFixed(2)));
+                    } else if (mktPrepaid > 0 && balance > 0.009) {
+                      // SPA-TW-PREPAID-DUE-001 — extras (products, tip) are till money.
+                      setError(`Fresha paid ${fmtMoney(mktPrepaid)} — ${fmtMoney(balance)} extra is still due. Take it by Cash or Card; the Fresha part is credited automatically.`);
                     } else {
                       payConfirm('fresha', 'FRESHA');
                     }
@@ -739,12 +759,21 @@ export default function CheckoutScreen() {
                   // SPA-TREATWELL-PREPAID-001/002 — PREPAID (confirmed) or "check" (not confirmed).
                   return (
                     <div style={{ marginTop: 6 }}>
-                      <MarketplacePayBadge appt={appt} amount={total} style={{ fontSize: 14, fontWeight: 500 }} />
+                      <MarketplacePayBadge appt={appt} amount={mktPrepaid || total} style={{ fontSize: 14, fontWeight: 500 }} />
                       <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
                         {appt.treatwell_payment_type === 'full'
-                          ? <>Tap {mktEmoji} {mktName} once to close the bill — the till takes £0, {mktName} pays you minus commission.</>
+                          ? (balance > 0.009
+                              ? <>Nothing to pay for the treatment. <strong>{fmtMoney(balance)}</strong> extra (products / tip) is due — take it by Cash or Card; the {mktName} part is credited automatically.</>
+                              : <>Nothing to pay at the till.</>)
                           : <>Prepaid in {mktName} Connect → tap {mktEmoji} {mktName}. Unpaid → take Cash or Card.</>}
                       </div>
+                      {/* SPA-TW-PREPAID-DUE-001 — one obvious button for the common case. */}
+                      {appt.treatwell_payment_type === 'full' && balance <= 0.009 && (
+                        <button onClick={() => payConfirm(appt.source, mktName.toUpperCase())} disabled={busy}
+                          style={{ marginTop: 8, width: '100%', padding: 14, background: '#16a34a', color: 'white', border: 'none', borderRadius: 8, fontWeight: 700, fontSize: 16 }}>
+                          ✓ Close bill — nothing to take (paid on {mktName})
+                        </button>
+                      )}
                     </div>
                   );
                 }

@@ -73,6 +73,30 @@ const { pool, ok } = h;
   r = await api.j(`/api/bills/${twub.id}/pay`, { method: 'POST', body: { method: 'treatwell' } });
   ok('Treatwell UNPAID booking refuses the Treatwell button (collect at till)', r.s === 409, r.b);
 
+  console.log('Treatwell prepaid owes nothing at the till (SPA-TW-PREPAID-DUE-001):');
+  const mkTw = async () => (await pool.query(
+    `INSERT INTO appointments (client_id, treatment_id, therapist_id, starts_at, ends_at, status, source, price_at_booking, treatwell_payment_type)
+     VALUES ($1, $2, $3, now(), now() + interval '30 min', 'booked', 'treatwell', 45, 'full') RETURNING id`, [c, tw0, th])).rows[0].id;
+  const m0 = await money();
+  let b1 = (await api.j('/api/bills', { method: 'POST', body: { appointment_id: await mkTw() } })).b.bill;
+  r = await api.j(`/api/bills/${b1.id}/pay`, { method: 'POST', body: { method: 'cash' } });
+  ok('staff press Cash on a prepaid £45 bill → closes as Treatwell, till takes £0', r.s === 200 && r.b?.bill?.payment_method === 'treatwell', r.b);
+  let b2 = (await api.j('/api/bills', { method: 'POST', body: { appointment_id: await mkTw() } })).b.bill;
+  r = await api.j(`/api/bills/${b2.id}/items`, { method: 'POST', body: { kind: 'retail', name: 'Balm', quantity: 1, unit_price: 10 } });
+  ok('add a £10 product to a prepaid bill', (r.s === 200 || r.s === 201) && Number(r.b?.bill?.total) === 55, r.b);
+  r = await api.j(`/api/bills/${b2.id}/pay`, { method: 'POST', body: { method: 'treatwell' } });
+  ok('Treatwell button refuses when £10 extra is due (extras are till money)', r.s === 409 && r.b?.code === 'marketplace_extra_due' && r.b?.still_due === 10, r.b);
+  r = await api.j(`/api/bills/${b2.id}/pay`, { method: 'POST', body: { method: 'cash' } });
+  const parts = r.b?.bill?.split_payments || [];
+  ok('Cash takes only the £10; £45 credited to Treatwell in the breakdown', r.s === 200 && parts.some((x) => x.method === 'treatwell' && Number(x.amount) === 45) && parts.some((x) => x.method === 'cash' && Number(x.amount) === 10), r.b);
+  let b3 = (await api.j('/api/bills', { method: 'POST', body: { appointment_id: await mkTw() } })).b.bill;
+  await api.j(`/api/bills/${b3.id}/items`, { method: 'POST', body: { kind: 'retail', name: 'Oil', quantity: 1, unit_price: 10 } });
+  r = await api.j(`/api/bills/${b3.id}/pay`, { method: 'POST', body: { method: 'split', split_payments: [{ method: 'card', amount: 10 }] } });
+  ok('Split of just the £10 extra is accepted (sum = till balance)', r.s === 200, r.b);
+  const m1 = await money();
+  const d = (k) => Math.round(((m1[k] || 0) - (m0[k] || 0)) * 100) / 100;
+  ok('Trading: Treatwell +£135, cash +£10, card +£10', d('treatwell') === 135 && d('cash') === 10 && d('card') === 10, { m0, m1 });
+
   console.log('Deposits and vouchers:');
   const da = (await pool.query(
     `INSERT INTO appointments (client_id, treatment_id, therapist_id, starts_at, ends_at, status, source, price_at_booking)

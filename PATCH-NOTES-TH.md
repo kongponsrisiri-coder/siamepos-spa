@@ -5,6 +5,26 @@
 
 ---
 
+## อัปเดต — 29 พฤศจิกายน 2026 — ลูกค้า Treatwell ที่จ่ายล่วงหน้า หน้าชำระเงินบอกชัดว่า "ไม่ต้องเก็บเงิน £0"
+
+* ลูกค้าที่**จ่ายเต็มบน Treatwell แล้ว** หน้าชำระเงินเคยโชว์ยอดเต็ม (เช่น £45) เป็น Total ทำให้พนักงานไม่กล้าปิดบิล
+* ตอนนี้: แสดงบรรทัด **"Paid on Treatwell −£45"** และกล่องสีเขียว **"To pay at till £0.00"** พร้อมปุ่มใหญ่ **"✓ Close bill — nothing to take"** กดครั้งเดียวจบ
+* ถ้ามีของเพิ่ม (สินค้า/ทิป) ระบบเก็บเฉพาะส่วนเพิ่มด้วยเงินสด/บัตร และหักส่วนที่ Treatwell จ่ายให้อัตโนมัติ — ยอด £45 ยังอยู่ในรายงานช่อง Treatwell
+* ไม่ต้องเปลี่ยนทรีตเมนต์เป็น "TW prepaid … £0" อีกแล้ว ปล่อยราคาจาก Treatwell ไว้ตามเดิม
+
+**สิ่งที่ร้านต้องทำ:** กด Ctrl + Shift + R หนึ่งครั้ง
+
+### English
+
+* For a customer who **paid in full on Treatwell**, checkout used to show the full amount (e.g. £45) as the Total, so staff didn't dare close the bill.
+* Now it shows **"Paid on Treatwell −£45"** and a green **"To pay at till £0.00"** box, with one big **"✓ Close bill — nothing to take"** button.
+* If there are extras (a product, a tip), the till takes only the extra by cash/card and credits the Treatwell part automatically. The £45 still shows under Treatwell in the reports.
+* No need to switch the treatment to "TW prepaid … £0" any more; leave the Treatwell price as it is.
+
+**What you need to do:** press Ctrl + Shift + R once.
+
+---
+
 ## อัปเดต — 28 พฤศจิกายน 2026 — ราคา Treatwell ไม่เปลี่ยนเป็นราคาร้านเมื่อแก้ไขการจอง
 
 * การจองจาก Treatwell ใช้ราคาที่ลูกค้าจ่ายบน Treatwell (เช่น £75) — แต่ถ้าพนักงาน**แก้ไขการจอง**ในหน้าต่าง Edit (เช่น เปลี่ยนหมอนวด) ระบบเปลี่ยนราคาเป็น**ราคาของร้าน** (£69) โดยไม่ตั้งใจ
