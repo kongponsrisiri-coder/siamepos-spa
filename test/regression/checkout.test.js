@@ -97,6 +97,36 @@ const { pool, ok } = h;
   const d = (k) => Math.round(((m1[k] || 0) - (m0[k] || 0)) * 100) / 100;
   ok('Trading: Treatwell +£135, cash +£10, card +£10', d('treatwell') === 135 && d('cash') === 10 && d('card') === 10, { m0, m1 });
 
+  console.log('Hours worked count the real time (SPA-HOURS-ACTUAL-001):');
+  const ea = await h.therapist('Ext A'), eb = await h.therapist('Ext B');
+  const hours = async () => {
+    const rr = await api.j(`/api/reports/therapist?from=${today}&to=${today}`);
+    const m = {};
+    for (const x of rr.b?.therapists || []) m[x.id] = Number(x.minutes_worked);
+    return m;
+  };
+  const payFor = async (apptId, method = 'cash') => {
+    const bb = (await api.j('/api/bills', { method: 'POST', body: { appointment_id: apptId } })).b?.bill;
+    return api.j(`/api/bills/${bb.id}/pay`, { method: 'POST', body: { method } });
+  };
+  const x1 = await h.appt({ client: c, treatment: t, therapist: ea, start: '10:00', end: '11:00' });
+  r = await api.j(`/api/appointments/${x1}/extend`, { method: 'POST', body: { minutes: 30 } });
+  ok('extend a 60-min booking by 30 min (same therapist)', r.s === 200 && r.b?.mode === 'same', r.b);
+  r = await payFor(x1);
+  ok('pay the extended bill', r.s === 200, r.b);
+  let hw = await hours();
+  ok('report: therapist worked 1h 30m, not the catalogue 1h', hw[ea] === 90, hw);
+  const x2 = await h.appt({ client: c, treatment: t, therapist: ea, start: '13:00', end: '14:00' });
+  r = await api.j(`/api/appointments/${x2}/extend`, { method: 'POST', body: { minutes: 30, therapist_id: eb } });
+  ok('hand the extra 30 min to another therapist', r.s === 200 && r.b?.mode === 'handover', r.b);
+  r = await payFor(x2);
+  hw = await hours();
+  ok('report: first therapist 2h 30m, hand-over therapist 30m (no bill of her own)', r.s === 200 && hw[ea] === 150 && hw[eb] === 30, hw);
+  const x3 = await h.appt({ client: c, treatment: t, therapist: eb, start: '16:00', end: '17:30', source: 'treatwell' });
+  r = await payFor(x3);
+  hw = await hours();
+  ok('a 90-min Treatwell booking on a 60-min treatment counts 90', r.s === 200 && hw[eb] === 120, hw);
+
   console.log('Deposits and vouchers:');
   const da = (await pool.query(
     `INSERT INTO appointments (client_id, treatment_id, therapist_id, starts_at, ends_at, status, source, price_at_booking)

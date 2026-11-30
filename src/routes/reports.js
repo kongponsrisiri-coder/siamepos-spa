@@ -496,20 +496,45 @@ router.get('/therapist', requireRole('admin', 'manager'), async (req, res) => {
     // `therapist_requested = TRUE` means the customer asked for that
     // specific therapist when booking (vs being auto-assigned), which
     // is a useful loyalty/popularity metric for spa owners.
+    // SPA-HOURS-ACTUAL-001 (Highbury, 30 Nov 2026: Nuan's customer extended
+    // by 30 min, the report still said 3h 30m). Hours worked = the booking's
+    // REAL length (ends_at − starts_at), which an extension moves; the
+    // treatment's catalogue minutes are only a fallback. A hand-over
+    // extension (SPA-EXTEND-001) is its own row on the other therapist with
+    // no bill of its own, so it is added separately and credited to them.
     const { rows: therapists } = await pool.query(
-      `SELECT th.id, th.name,
-              COUNT(b.id)::int                                          AS bills,
-              COALESCE(SUM(b.subtotal),0)::numeric                      AS revenue,
-              COALESCE(SUM(b.tip),0)::numeric                           AS tips,
-              COALESCE(SUM(b.total),0)::numeric                         AS total,
-              COALESCE(SUM(t.duration_minutes), 0)::int                 AS minutes_worked,
-              COALESCE(SUM(t.duration_minutes) FILTER (WHERE a.therapist_requested), 0)::int AS minutes_requested,
-              COUNT(b.id) FILTER (WHERE a.therapist_requested)::int     AS requested_bookings
-       FROM bills b
-       JOIN appointments a   ON a.id = b.appointment_id
-       LEFT JOIN therapists th ON th.id = a.therapist_id
-       LEFT JOIN treatments t  ON t.id = a.treatment_id
-       ${where}
+      `WITH closed AS (
+         SELECT b.id AS bill_id, b.subtotal, b.tip, b.total,
+                a.id AS appt_id, a.therapist_id, a.therapist_requested,
+                COALESCE(NULLIF(GREATEST(0, ROUND(EXTRACT(EPOCH FROM (a.ends_at - a.starts_at)) / 60))::int, 0), t.duration_minutes, 0) AS mins
+         FROM bills b
+         JOIN appointments a   ON a.id = b.appointment_id
+         LEFT JOIN treatments t ON t.id = a.treatment_id
+         ${where}
+       ),
+       segments AS (
+         SELECT e.therapist_id, FALSE AS therapist_requested, NULL::int AS bill_id,
+                0::numeric AS subtotal, 0::numeric AS tip, 0::numeric AS total,
+                GREATEST(0, ROUND(EXTRACT(EPOCH FROM (e.ends_at - e.starts_at)) / 60))::int AS mins
+         FROM appointments e
+         JOIN closed c ON e.extension_of = c.appt_id
+         WHERE e.status NOT IN ('cancelled','no_show')
+       ),
+       work AS (
+         SELECT therapist_id, therapist_requested, bill_id, subtotal, tip, total, mins FROM closed
+         UNION ALL
+         SELECT therapist_id, therapist_requested, bill_id, subtotal, tip, total, mins FROM segments
+       )
+       SELECT th.id, th.name,
+              COUNT(w.bill_id)::int                                      AS bills,
+              COALESCE(SUM(w.subtotal),0)::numeric                       AS revenue,
+              COALESCE(SUM(w.tip),0)::numeric                            AS tips,
+              COALESCE(SUM(w.total),0)::numeric                          AS total,
+              COALESCE(SUM(w.mins), 0)::int                              AS minutes_worked,
+              COALESCE(SUM(w.mins) FILTER (WHERE w.therapist_requested), 0)::int AS minutes_requested,
+              COUNT(w.bill_id) FILTER (WHERE w.therapist_requested)::int AS requested_bookings
+       FROM work w
+       LEFT JOIN therapists th ON th.id = w.therapist_id
        GROUP BY th.id, th.name
        ORDER BY revenue DESC`,
       params,

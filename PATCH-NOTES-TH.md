@@ -5,6 +5,26 @@
 
 ---
 
+## อัปเดต — 30 พฤศจิกายน 2026 — รายงาน "Hours worked" นับเวลาที่ทำจริง รวมต่อเวลา
+
+* รายงานชั่วโมงทำงานของหมอนวด (Admin → Reports → Therapist performance) เคยนับจาก**เวลาตามเมนู**ของทรีตเมนต์ (เช่น 60 นาที) ไม่ใช่เวลาที่ทำจริง — ลูกค้า**ต่อเวลา** 30 นาที รายงานจึงไม่เพิ่ม (ของพี่นวลขึ้น 3h 30m แทนที่จะเป็น 4h)
+* ตอนนี้นับจาก**เวลาเริ่ม–จบจริง**ของการจอง การต่อเวลารวมอยู่ด้วย และถ้าส่งต่อให้หมอนวดอีกคนทำช่วงต่อเวลา ช่วงนั้นจะนับให้คนที่ทำจริง
+* การจองจาก Treatwell ที่ยาวกว่าเมนู (เช่น 90 นาทีบนทรีตเมนต์ 60 นาที) ก็นับเต็ม 90 นาทีแล้ว
+* ตัวเลขย้อนหลังในรายงานเปลี่ยนตามทันที ไม่ต้องทำอะไรกับบิลเก่า
+
+**สิ่งที่ร้านต้องทำ:** ไม่ต้องทำอะไร เปิดรายงานใหม่ตัวเลขจะถูกต้อง (ถ้ายังเห็นค่าเก่า กด Ctrl + Shift + R)
+
+### English
+
+* The therapist "Hours worked" report (Admin → Reports → Therapist performance) added up each treatment's **menu** duration (e.g. 60 min), not the time actually worked, so a 30-minute **extension** never showed (Nuan read 3h 30m instead of 4h).
+* It now uses each booking's **real start and end time**. Extensions are included, and a hand-over extension done by another therapist is credited to the person who did it.
+* A Treatwell booking longer than the menu (e.g. 90 min on a 60-min treatment) now counts the full 90 min.
+* Past days in the report change immediately. Nothing to do with old bills.
+
+**What you need to do:** nothing. Reopen the report (Ctrl + Shift + R if you still see the old figures).
+
+---
+
 ## อัปเดต — 29 พฤศจิกายน 2026 — Admin → Clients แสดงลูกค้าทุกคน
 
 * หน้า Admin → Clients เคยโหลดเฉพาะลูกค้า **500 คนล่าสุด** — ลูกค้าที่มาครั้งสุดท้ายนานแล้ว (เช่น Andrew Clark) จึงไม่อยู่ในรายการและค้นหาไม่เจอ ทั้งที่แท็บ Clients ด้านหน้าหาเจอ ตัวเลข VIP/Regular/New/Lapsed ก็รวมได้แค่ 500 ด้วย
