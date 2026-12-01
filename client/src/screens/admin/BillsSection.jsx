@@ -23,7 +23,7 @@ function fmtDate(iso) {
 
 const METHOD_LABEL = { cash: '💵 Cash', card: '💳 Card', bank_transfer: '🏦 Bank transfer', split: '🔀 Split', voucher: '🎁 Voucher', treatwell: '🌐 Treatwell', fresha: '💜 Fresha', external: '🧾 Already paid' };
 const PM_EMOJI = { deposit: '🌐', voucher: '🎁', cash: '💵', card: '💳', bank_transfer: '🏦', external: '🧾', treatwell: '🌐', fresha: '💜', online: '🌐' };
-const PM_NAME  = { deposit: 'Deposit (prepaid online)', voucher: 'Voucher', cash: 'Cash', card: 'Card', bank_transfer: 'Bank transfer', external: 'Already paid', treatwell: 'Treatwell', fresha: 'Fresha' };
+const PM_NAME  = { deposit: 'Paid online when they booked', voucher: 'Voucher', cash: 'Cash', card: 'Card', bank_transfer: 'Bank transfer', external: 'Already paid', treatwell: 'Treatwell', fresha: 'Fresha' };
 const UNLOCK_MS = 5 * 60 * 1000; // 5 minutes
 
 // split_payments arrives as a real array on the cloud (JSONB) but as a JSON
@@ -225,7 +225,9 @@ export default function BillsSection() {
                   <td style={{ padding: '10px', fontFamily: 'monospace', color: b.tip > 0 ? 'var(--success)' : 'var(--muted)' }}>{fmtMoney(b.tip)}</td>
                   <td style={{ padding: '10px', fontFamily: 'monospace', fontWeight: 700 }}>{fmtMoney(b.total)}</td>
                   <td style={{ padding: '10px', fontSize: 13 }}>
-                    <span>{METHOD_LABEL[b.payment_method] || b.payment_method || '—'}</span>
+                    {/* SPA-ONLINE-PREPAID-DUE-001 — a bill the website took in full
+                        is stored as a 'split' with one deposit row; call it what it is. */}
+                    <span>{(b.payment_method === 'split' && sp && sp.every((p) => p.method === 'deposit')) ? '🌐 Paid online' : (METHOD_LABEL[b.payment_method] || b.payment_method || '—')}</span>
                     {isSplitLike && (
                       <span style={{ fontSize: 11, color: 'var(--brand, var(--gold))', marginLeft: 6 }}>{isOpen ? '▲' : '▼ how it split'}</span>
                     )}

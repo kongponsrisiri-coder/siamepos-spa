@@ -97,6 +97,28 @@ const { pool, ok } = h;
   const d = (k) => Math.round(((m1[k] || 0) - (m0[k] || 0)) * 100) / 100;
   ok('Trading: Treatwell +£135, cash +£10, card +£10', d('treatwell') === 135 && d('cash') === 10 && d('card') === 10, { m0, m1 });
 
+  console.log('Paid in full on the shop website owes nothing at the till (SPA-ONLINE-PREPAID-DUE-001):');
+  // Highbury 30 Nov: £65 taken online when booking (full_prepay), reception took
+  // £65 cash again. The till must record £0 cash, whatever button staff press.
+  const mkOnline = async (deposit) => (await pool.query(
+    `INSERT INTO appointments (client_id, treatment_id, therapist_id, starts_at, ends_at, status, source, price_at_booking, deposit_amount)
+     VALUES ($1, $2, $3, now(), now() + interval '1 hour', 'booked', 'online', 70, $4) RETURNING id`, [c, t, th, deposit])).rows[0].id;
+  const o0 = await money();
+  for (const m of ['cash', 'card']) {
+    const ob = (await api.j('/api/bills', { method: 'POST', body: { appointment_id: await mkOnline(70) } })).b.bill;
+    r = await api.j(`/api/bills/${ob.id}/pay`, { method: 'POST', body: { method: m } });
+    const rows = r.b?.bill?.split_payments || [];
+    ok(`press ${m} on a £70 paid-online bill → closes, breakdown is ONLY the £70 online payment`,
+      r.s === 200 && r.b?.bill?.payment_status === 'paid' && rows.length === 1 && rows[0].method === 'deposit' && Number(rows[0].amount) === 70, r.b);
+  }
+  const pb = (await api.j('/api/bills', { method: 'POST', body: { appointment_id: await mkOnline(20) } })).b.bill;
+  r = await api.j(`/api/bills/${pb.id}/pay`, { method: 'POST', body: { method: 'cash' } });
+  const prows = r.b?.bill?.split_payments || [];
+  ok('£20 online deposit on £70: cash takes only the £50 balance', r.s === 200 && prows.some((x) => x.method === 'deposit' && Number(x.amount) === 20) && prows.some((x) => x.method === 'cash' && Number(x.amount) === 50), r.b);
+  const o1 = await money();
+  const od = (k) => Math.round(((o1[k] || 0) - (o0[k] || 0)) * 100) / 100;
+  ok('Trading: cash +£50 only, card unchanged — the online £140 is not counted as till money', od('cash') === 50 && od('card') === 0, { o0, o1 });
+
   console.log('Hours worked count the real time (SPA-HOURS-ACTUAL-001):');
   const ea = await h.therapist('Ext A'), eb = await h.therapist('Ext B');
   const hours = async () => {

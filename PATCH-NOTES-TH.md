@@ -5,6 +5,30 @@
 
 ---
 
+## อัปเดต — 1 ธันวาคม 2026 — จองออนไลน์จ่ายครบแล้ว หน้าเช็คเอาต์บอกชัดว่า "ไม่ต้องเก็บเงิน"
+
+* ลูกค้าที่จองผ่านเว็บร้านจ่าย**เต็มจำนวน**ตอนจอง (เช่น £65) พอมาถึงร้าน หน้าเช็คเอาต์เคยโชว์ **Total £65** ตัวใหญ่ แล้วมีบรรทัดเล็ก "Deposit paid online − £65" กับ "To pay at till £0.00" อยู่ข้างล่าง พนักงานอ่านไม่ทัน กด Cash แล้วเก็บ £65 อีกรอบ — ระบบไม่นับเงินสดนั้น (ถูกแล้ว เพราะไม่มีอะไรค้าง) แต่ลูกค้าจ่ายซ้ำ และบิลขึ้นว่า "Split" ทำให้งง
+* ตอนนี้ถ้าจ่ายออนไลน์ครบแล้ว จะมี**กล่องเขียวใหญ่** "✓ Already paid £65 online when they booked — Nothing to take at the till" และปุ่มเขียว **"Close bill — nothing to take (paid online)"** กดครั้งเดียวปิดบิล เหมือนกรณี Treatwell จ่ายล่วงหน้า
+* ถ้าพนักงานกด Cash หรือ Card อยู่ดี ข้อความยืนยันจะบอกว่า "Nothing to take at the till — £65 was paid online when they booked. If the customer has handed you money, give it back." แทนคำเดิม "take £0.00 by CASH"
+* บรรทัดใต้ยอดรวมเปลี่ยนจาก "Deposit paid online" เป็น **"Paid online IN FULL"** เมื่อจ่ายครบ (คำว่า deposit ฟังเหมือนมัดจำบางส่วน)
+* ใน Admin → Bills บิลแบบนี้ขึ้นว่า **"🌐 Paid online"** แทน "🔀 Split"
+* ไม่มีการเปลี่ยนวิธีคิดเงินหรือรายงาน — เงินสดที่เก็บซ้ำเมื่อวาน (£65) ต้องคืนลูกค้า
+
+**สิ่งที่ร้านต้องทำ:** กด Ctrl + Shift + R หนึ่งครั้ง และคืนเงินสด £65 ให้ลูกค้าที่จ่ายซ้ำ
+
+### English
+
+* A customer who books on the shop's website pays the **full price** when booking (e.g. £65). At checkout the screen showed **Total £65** in bold, with a small "Deposit paid online − £65" and "To pay at till £0.00" underneath. Staff pressed Cash and took £65 again. The till correctly recorded no cash (nothing was owed), but the customer paid twice and the bill read "Split", which confused everyone.
+* Now, when the online payment covers the whole bill, a **big green box** says "✓ Already paid £65 online when they booked — Nothing to take at the till", with a green **"Close bill — nothing to take (paid online)"** button. One tap closes it, just like a Treatwell prepaid booking.
+* If staff press Cash or Card anyway, the confirm reads "Nothing to take at the till — £65 was paid online when they booked. If the customer has handed you money, give it back." instead of "take £0.00 by CASH".
+* The line under the total now reads **"Paid online IN FULL"** when it covers everything ("Deposit" sounded like a part payment).
+* Admin → Bills shows such a bill as **"🌐 Paid online"** instead of "🔀 Split".
+* No change to how money is counted or reported. Yesterday's £65 cash belongs to the customer and should be refunded.
+
+**What you need to do:** press Ctrl + Shift + R once, and refund the £65 cash to the customer who paid twice.
+
+---
+
 ## อัปเดต — 30 พฤศจิกายน 2026 — รายงาน "Hours worked" นับเวลาที่ทำจริง รวมต่อเวลา
 
 * รายงานชั่วโมงทำงานของหมอนวด (Admin → Reports → Therapist performance) เคยนับจาก**เวลาตามเมนู**ของทรีตเมนต์ (เช่น 60 นาที) ไม่ใช่เวลาที่ทำจริง — ลูกค้า**ต่อเวลา** 30 นาที รายงานจึงไม่เพิ่ม (ของพี่นวลขึ้น 3h 30m แทนที่จะเป็น 4h)

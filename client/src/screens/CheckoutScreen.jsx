@@ -164,9 +164,13 @@ export default function CheckoutScreen() {
           ? `close this bill? Nothing to take at the till — ${fmtMoney(mktPrepaid || total)} was paid on ${mktName}.`
           // SPA-TREATWELL-PREPAID-002 — not confirmed as prepaid: make staff check first.
           : `close this bill as paid by ${label}?\n\n⚠️ ${mktName}'s email did NOT confirm this booking is prepaid. Only press OK if ${mktName} Connect shows it as PREPAID — if it says Unpaid, press Cancel and collect ${fmtMoney(balance)} by Cash or Card.`)
+      // SPA-ONLINE-PREPAID-DUE-001 — paid in full on the shop's own website:
+      // never say "take £0.00 by CASH" (Highbury 30 Nov took £65 cash twice).
+      : onlinePaidInFull
+        ? `close this bill? Nothing to take at the till — ${fmtMoney(depositPaid)} was paid online when they booked.\n\nIf the customer has handed you money, give it back.`
       : method === 'bank_transfer'
         ? `record ${fmtMoney(balance)} paid by BANK TRANSFER and close this bill?\n\nOnly press OK once the money has arrived in the shop's bank account.`
-        : `take ${fmtMoney(balance)} by ${label} and close this bill?${mktPrepaid > 0 ? ` (${fmtMoney(mktPrepaid)} already paid on ${mktLabel})` : ''}`;
+        : `take ${fmtMoney(balance)} by ${label} and close this bill?${mktPrepaid > 0 ? ` (${fmtMoney(mktPrepaid)} already paid on ${mktLabel})` : ''}${depositPaid > 0 ? ` (${fmtMoney(depositPaid)} already paid online)` : ''}`;
     if (!confirm(`Confirm: ${amountText}`)) return;
     pay(method);
   }
@@ -435,6 +439,9 @@ export default function CheckoutScreen() {
     ? +Math.min(Math.max(0, Number(appt.price_at_booking || 0)), total).toFixed(2)
     : 0;
   const balance = +Math.max(0, total - depositPaid - mktPrepaid).toFixed(2);
+  // SPA-ONLINE-PREPAID-DUE-001 — the website took the whole price when they
+  // booked (deposit_model full_prepay). The till owes nothing: say so loudly.
+  const onlinePaidInFull = depositPaid > 0 && balance <= 0.009;
   const paid = bill.payment_status === 'paid';
 
   return (
@@ -522,7 +529,7 @@ export default function CheckoutScreen() {
           </div>
           {depositPaid > 0 && (
             <div className="row" style={{ justifyContent: 'space-between', marginTop: 8, color: '#16a34a', fontSize: 14 }}>
-              <span>💳 Deposit paid online <span style={{ color: 'var(--muted, #64748b)', fontSize: 12 }}>(already in Stripe — collected when they booked)</span></span>
+              <span>💳 {onlinePaidInFull ? 'Paid online IN FULL' : 'Deposit paid online'} <span style={{ color: 'var(--muted, #64748b)', fontSize: 12 }}>(already in Stripe — collected when they booked)</span></span>
               <span>− {fmtMoney(depositPaid)}</span>
             </div>
           )}
@@ -617,6 +624,20 @@ export default function CheckoutScreen() {
                 )}
               </div>
             </div>
+            )}
+
+            {/* SPA-ONLINE-PREPAID-DUE-001 — same one-tap close the Treatwell
+                prepaid case has. Before this the screen said "Total £65" in
+                bold with Cash right under it, and reception took £65 again. */}
+            {onlinePaidInFull && (
+              <div style={{ background: '#dcfce7', border: '2px solid #16a34a', borderRadius: 10, padding: '12px 14px' }}>
+                <div style={{ fontWeight: 700, fontSize: 17, color: '#14532d' }}>✓ Already paid {fmtMoney(depositPaid)} online when they booked</div>
+                <div style={{ fontSize: 13, color: '#166534', marginTop: 4 }}>Nothing to take at the till. Do not take cash or card for this treatment.</div>
+                <button onClick={() => payConfirm('card', 'CARD')} disabled={busy}
+                  style={{ marginTop: 10, width: '100%', padding: 14, background: '#16a34a', color: 'white', border: 'none', borderRadius: 8, fontWeight: 700, fontSize: 16 }}>
+                  ✓ Close bill — nothing to take (paid online)
+                </button>
+              </div>
             )}
 
             <div>
