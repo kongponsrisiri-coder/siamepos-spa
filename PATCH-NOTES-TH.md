@@ -5,6 +5,24 @@
 
 ---
 
+## อัปเดต — 4 ธันวาคม 2026 — ต่อเวลาแล้วเปลี่ยนทรีตเมนต์ เวลาที่ต่อไม่หายอีก
+
+* ถ้ากด **ต่อเวลา** (เช่น +15 นาที) แล้วมาเปลี่ยนทรีตเมนต์ของการจองนั้นทีหลัง ระบบเคยตั้งเวลาจบกลับไปเท่าความยาวในเมนู เวลาที่ต่อจึงหายไป และรายงาน **ชั่วโมงทำงานของหมอ** ก็ขาดไปด้วย (Kimmy 4 ธ.ค. ต่อ 15 นาที แต่รายงานนับแค่ 1 ชม.)
+* ตอนนี้เปลี่ยนทรีตเมนต์แล้ว เวลาที่ต่อ (และค่าต่อเวลา) ยังอยู่ครบ เช่น 60 นาที + ต่อ 15 = 75 นาที
+* การจองที่เกิดปัญหาไปแล้วก่อนอัปเดตนี้ ต้องแก้เวลาจบให้เป็นรายการ ๆ
+
+**สิ่งที่ร้านต้องทำ:** ไม่ต้องทำอะไร
+
+### English
+
+* If you pressed **Extend** (e.g. +15 min) and later changed the booking's treatment, the end time snapped back to the menu length. The extra time disappeared, and the therapist's **Hours worked** came up short (Kimmy, 4 Dec: extended 15 min, report counted 1h).
+* Now a treatment change keeps the extended time (and its charge) on top, e.g. 60 min + 15 = 75 min.
+* Bookings already affected before this update need their end time corrected one by one.
+
+**What you need to do:** nothing.
+
+---
+
 ## อัปเดต — 1 ธันวาคม 2026 — จองออนไลน์จ่ายครบแล้ว หน้าเช็คเอาต์บอกชัดว่า "ไม่ต้องเก็บเงิน"
 
 * ลูกค้าที่จองผ่านเว็บร้านจ่าย**เต็มจำนวน**ตอนจอง (เช่น £65) พอมาถึงร้าน หน้าเช็คเอาต์เคยโชว์ **Total £65** ตัวใหญ่ แล้วมีบรรทัดเล็ก "Deposit paid online − £65" กับ "To pay at till £0.00" อยู่ข้างล่าง พนักงานอ่านไม่ทัน กด Cash แล้วเก็บ £65 อีกรอบ — ระบบไม่นับเงินสดนั้น (ถูกแล้ว เพราะไม่มีอะไรค้าง) แต่ลูกค้าจ่ายซ้ำ และบิลขึ้นว่า "Split" ทำให้งง

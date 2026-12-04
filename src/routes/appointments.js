@@ -586,6 +586,21 @@ router.post('/:id/extend', async (req, res) => {
   }
 });
 
+// SPA-EXTEND-KEEP-001 — how much of a booking's extension sits on the booking
+// ITSELF (same-therapist extend moved its ends_at / price). `extended_minutes`
+// on the parent also counts hand-over minutes, which live on their own rows
+// (extension_of = parent), so those are subtracted. `extension_price` on the
+// parent is same-therapist only. Summed in JS so it runs on PG and SQLite.
+async function ownExtension(id, col) {
+  const field = col === 'extension_price' ? 'extension_price' : 'extended_minutes';
+  const me = await pool.query(`SELECT ${field} AS v FROM appointments WHERE id = $1`, [id]);
+  const total = Number(me.rows[0]?.v || 0);
+  if (field === 'extension_price') return Math.max(0, total);
+  const kids = await pool.query('SELECT extended_minutes AS v FROM appointments WHERE extension_of = $1', [id]);
+  const handed = kids.rows.reduce((s, r) => s + Number(r.v || 0), 0);
+  return Math.max(0, total - handed);
+}
+
 // PUT /api/appointments/:id  — reschedule / reassign / edit any field
 router.put('/:id', async (req, res) => {
   if (await denyAction(req, res, 'edit_schedule')) return;
@@ -619,6 +634,12 @@ router.put('/:id', async (req, res) => {
         const t2 = await pool.query('SELECT duration_minutes FROM treatments WHERE id = $1', [treatment_id]);
         if (!t2.rows[0]) return res.status(400).json({ error: 'treatment not found' });
         dur = t2.rows[0].duration_minutes;
+        // SPA-EXTEND-KEEP-001 (Highbury, 4 Dec 2026: Kimmy's booking was
+        // extended +15, then its end snapped back to the menu length and the
+        // hours report lost the 15 min). Picking a different treatment resets
+        // the BASE length only — time added with the Extend button stays on
+        // top. Hand-over extensions are their own rows, so they are taken off.
+        dur += await ownExtension(id, 'extended_minutes');
       }
       // SPA-BLOCK-EASY-001 — a treatment-less block has no treatment
       // duration; keep its current length when it's moved.
@@ -812,7 +833,9 @@ router.put('/:id', async (req, res) => {
       : null;
     if (treatment_id && curTreat && Number(treatment_id) !== Number(curTreat.treatment_id)) {
       const pr = await pool.query('SELECT price FROM treatments WHERE id = $1', [treatment_id]);
-      newPriceAtBooking = Number(pr.rows[0]?.price || 0);
+      // SPA-EXTEND-KEEP-001 — price_at_booking includes the extension charge
+      // (see /extend), so a re-price keeps it on top of the new treatment.
+      newPriceAtBooking = +(Number(pr.rows[0]?.price || 0) + await ownExtension(id, 'extension_price')).toFixed(2);
     }
 
     // SPA-SOURCE-DROPDOWN — source + treatwell_payment_type are special:

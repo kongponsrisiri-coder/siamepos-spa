@@ -149,6 +149,24 @@ const { pool, ok } = h;
   hw = await hours();
   ok('a 90-min Treatwell booking on a 60-min treatment counts 90', r.s === 200 && hw[eb] === 120, hw);
 
+  // SPA-EXTEND-KEEP-001 — Highbury, 4 Dec 2026: Kimmy's 60-min booking was
+  // extended +15, then the treatment was changed and the end snapped back to
+  // the menu length, so the report credited 1h instead of 1h 15m.
+  const ec = await h.therapist('Ext C');
+  const t45 = await h.treatment(`Checkout 45 ${h.tag}`, 45, 50);
+  const x4 = await h.appt({ client: c, treatment: t, therapist: ec, start: '18:00', end: '19:00' });
+  r = await api.j(`/api/appointments/${x4}/extend`, { method: 'POST', body: { minutes: 15 } });
+  ok('extend a 60-min booking by 15 min', r.s === 200, r.b);
+  r = await api.j(`/api/appointments/${x4}`, { method: 'PUT', body: { treatment_id: t45 } });
+  const len = async (id) => Number((await pool.query(
+    `SELECT ROUND(EXTRACT(EPOCH FROM (ends_at - starts_at)) / 60)::int AS m FROM appointments WHERE id = $1`, [id])).rows[0].m);
+  ok('changing the treatment keeps the extended 15 min on top (45 + 15 = 60)', r.s === 200 && (await len(x4)) === 60, { s: r.s, len: await len(x4) });
+  r = await api.j(`/api/appointments/${x4}`, { method: 'PUT', body: { treatment_id: t } });
+  ok('changing it back gives 60 + 15 = 75, not the bare menu 60', r.s === 200 && (await len(x4)) === 75, { s: r.s, len: await len(x4) });
+  r = await payFor(x4);
+  hw = await hours();
+  ok('report: therapist credited 1h 15m after the treatment was changed', r.s === 200 && hw[ec] === 75, hw);
+
   console.log('Deposits and vouchers:');
   const da = (await pool.query(
     `INSERT INTO appointments (client_id, treatment_id, therapist_id, starts_at, ends_at, status, source, price_at_booking)
