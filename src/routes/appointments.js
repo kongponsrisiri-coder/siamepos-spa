@@ -601,6 +601,46 @@ async function ownExtension(id, col) {
   return Math.max(0, total - handed);
 }
 
+// SPA-EXTEND-SAFE-001 — a hand-over extension is its own row on another
+// therapist, starting when the main booking ends. When the main booking's end
+// moves (moved to another time, or its length changed), that row must follow or
+// the customer's extra time is left stranded at the old hour — on the wrong
+// part of the timetable and still counted in that therapist's hours.
+// Works out where each live hand-over row goes (chained end-to-start after
+// `newParentEnd`, each keeping its own length) and checks its therapist is free
+// and on shift there. Returns { moves } or { blocked: 'sentence for staff' }.
+async function planExtensionFollow(parentId, newParentEnd) {
+  const kids = await pool.query(
+    `SELECT a.id, a.therapist_id, a.starts_at, a.ends_at, th.name AS therapist_name
+       FROM appointments a LEFT JOIN therapists th ON th.id = a.therapist_id
+      WHERE a.extension_of = $1 AND a.status NOT IN ('cancelled','no_show')
+      ORDER BY a.starts_at`, [parentId]);
+  const moves = [];
+  let cursor = new Date(newParentEnd).getTime();
+  for (const k of kids.rows) {
+    const lenMs = new Date(k.ends_at).getTime() - new Date(k.starts_at).getTime();
+    const ns = new Date(cursor), ne = new Date(cursor + lenMs);
+    cursor += lenMs;
+    if (ns.getTime() === new Date(k.starts_at).getTime()) continue;   // already in place
+    if (k.therapist_id) {
+      const at = ns.toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit', timeZone: 'Europe/London' });
+      const name = k.therapist_name || 'the other therapist';
+      const rota = await isTherapistWorking(k.therapist_id, ns.toISOString(), ne.toISOString());
+      const busy = rota.working ? await pool.query(
+        `SELECT a2.id FROM appointments a2
+          WHERE a2.therapist_id = $1 AND a2.id <> $2 AND a2.id <> $3 AND COALESCE(a2.extension_of, 0) <> $3
+            AND a2.status NOT IN ('cancelled','no_show')
+            AND NOT (a2.ends_at <= $4 OR a2.starts_at >= $5)
+          LIMIT 1`, [k.therapist_id, k.id, parentId, ns.toISOString(), ne.toISOString()]) : { rows: [] };
+      if (!rota.working || busy.rows[0]) {
+        return { blocked: `This booking has extended time with ${name}, and ${name} is ${rota.working ? 'busy' : 'off shift'} at ${at}. Cancel the extended part first, or pick another time.` };
+      }
+    }
+    moves.push({ id: k.id, starts_at: ns.toISOString(), ends_at: ne.toISOString() });
+  }
+  return { moves };
+}
+
 // PUT /api/appointments/:id  — reschedule / reassign / edit any field
 router.put('/:id', async (req, res) => {
   if (await denyAction(req, res, 'edit_schedule')) return;
@@ -617,6 +657,7 @@ router.put('/:id', async (req, res) => {
     let newEnds = null;
     let effectiveStart = null;
     let effectiveDuration = null;
+    let kidMoves = [];   // SPA-EXTEND-SAFE-001
     if (starts_at || treatment_id || explicitDuration) {
       const cur = await pool.query(
         `SELECT a.starts_at, a.ends_at, a.treatment_id, t.duration_minutes
@@ -650,6 +691,10 @@ router.put('/:id', async (req, res) => {
       if (explicitDuration) dur = explicitDuration;     // SPA-BLOCK-RESIZE-001
       effectiveDuration = dur;
       newEnds = new Date(new Date(effectiveStart).getTime() + dur * 60_000);
+      // SPA-EXTEND-SAFE-001 — hand-over extension rows follow the new end.
+      const plan = await planExtensionFollow(id, newEnds);
+      if (plan.blocked) return res.status(409).json({ error: plan.blocked, message: plan.blocked, code: 'extension_blocked' });
+      kidMoves = plan.moves;
     }
 
     // Conflict check on edit — only fires when the edit could land on a
@@ -689,7 +734,7 @@ router.put('/:id', async (req, res) => {
       if (checkRoom && !roomChosen) {
         const roomBusy = await pool.query(
           `SELECT 1 FROM appointments a
-           WHERE a.id != $1 AND a.status NOT IN ('cancelled','no_show')
+           WHERE a.id != $1 AND COALESCE(a.extension_of, 0) != $1 AND a.status NOT IN ('cancelled','no_show')
              AND a.room_id = $2 AND NOT (a.ends_at <= $3 OR a.starts_at >= $4)
            LIMIT 1`, [id, checkRoom, checkStart, checkEnd]);
         if (roomBusy.rows[0]) {
@@ -698,7 +743,7 @@ router.put('/:id', async (req, res) => {
              WHERE r.active = TRUE AND r.id != $1
                AND NOT EXISTS (
                  SELECT 1 FROM appointments a
-                 WHERE a.id != $2 AND a.status NOT IN ('cancelled','no_show')
+                 WHERE a.id != $2 AND COALESCE(a.extension_of, 0) != $2 AND a.status NOT IN ('cancelled','no_show')
                    AND a.room_id = r.id AND NOT (a.ends_at <= $3 OR a.starts_at >= $4))
              ORDER BY r.name, r.id LIMIT 1`, [checkRoom, id, checkStart, checkEnd]);
           if (free.rows[0]) { checkRoom = free.rows[0].id; autoRoomId = checkRoom; }
@@ -732,7 +777,7 @@ router.put('/:id', async (req, res) => {
          LEFT JOIN treatments t  ON t.id  = a.treatment_id
          LEFT JOIN therapists th ON th.id = a.therapist_id
          LEFT JOIN rooms      r  ON r.id  = a.room_id
-         WHERE a.id != $5
+         WHERE a.id != $5 AND COALESCE(a.extension_of, 0) != $5
            AND a.status NOT IN ('cancelled','no_show')
            AND ( ($1::int IS NOT NULL AND a.therapist_id = $1)
               OR ($2::int IS NOT NULL AND a.room_id      = $2) )
@@ -874,7 +919,7 @@ router.put('/:id', async (req, res) => {
     const moveGuard = needsConflictCheck ? `
        AND NOT EXISTS (
          SELECT 1 FROM appointments a
-         WHERE a.id != $1 AND a.status NOT IN ('cancelled','no_show')
+         WHERE a.id != $1 AND COALESCE(a.extension_of, 0) != $1 AND a.status NOT IN ('cancelled','no_show')
            AND ( ($14::int IS NOT NULL AND a.therapist_id = $14)
               OR ($15::int IS NOT NULL AND a.room_id      = $15) )
            AND NOT (a.ends_at <= $16 OR a.starts_at >= $17)
@@ -918,6 +963,13 @@ router.put('/:id', async (req, res) => {
         return res.status(409).json({ error: 'conflict', message: 'That slot was just taken — please pick another time or therapist.' });
       }
       return res.status(404).json({ error: 'not found' });
+    }
+
+    // SPA-EXTEND-SAFE-001 — the main booking is saved; bring its hand-over
+    // extension rows to the new end (room follows the main booking too).
+    for (const k of kidMoves) {
+      await pool.query(`UPDATE appointments SET starts_at = $2, ends_at = $3, room_id = $4, updated_at = now() WHERE id = $1`,
+        [k.id, k.starts_at, k.ends_at, rows[0].room_id || null]);
     }
 
     // SPA-AUDIT-TRAIL-001 — stamp who last edited (separate statement so the
