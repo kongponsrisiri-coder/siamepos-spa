@@ -33,7 +33,7 @@ function toTomorrow(p) {
   const a = (await pool.query(`SELECT * FROM appointments WHERE treatwell_booking_id = $1`, [ref])).rows[0];
   ok('it is on the timetable', !!a, r);
   if (a) {
-    ok('90-minute booking is 90 minutes long', (a.ends_at - a.starts_at) === 90 * 60000, { starts: a.starts_at, ends: a.ends_at });
+    ok('90-minute booking is 90 minutes long (SPA-TREATWELL-DURATION-001)', (a.ends_at - a.starts_at) === 90 * 60000, { starts: a.starts_at, ends: a.ends_at });
     ok('given a therapist automatically', !!a.therapist_id, a);
     ok('email said prepaid → marked full prepaid', a.treatwell_payment_type === 'full', a.treatwell_payment_type);
   }

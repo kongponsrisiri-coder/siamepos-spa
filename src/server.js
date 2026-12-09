@@ -112,6 +112,13 @@ app.use(express.json({ limit: '2mb' }));
 // surfaces them. Shape matches restaurant-epos so one ops ingestion handles both.
 // SPA-DEPLOY-ALL-001 — fixed at process start; changes only on a real restart.
 const BOOTED_AT = new Date().toISOString();
+// J-0280 — WHICH commit is serving. scripts/deploy-all.js writes
+// build-stamp.json into the clean export it uploads, so a `railway up` deploy
+// (every client cloud) reports its commit instead of 'cli-deploy'. deploy-all
+// then refuses to call a deploy done unless /api/health shows that commit.
+let BUILD_STAMP = {};
+try { BUILD_STAMP = JSON.parse(require('fs').readFileSync(path.join(__dirname, '..', 'build-stamp.json'), 'utf8')); }
+catch { /* not deployed by deploy-all (local dev, tests) */ }
 
 app.get('/api/health', async (_req, res) => {
   let tills = [];
@@ -122,14 +129,16 @@ app.get('/api/health', async (_req, res) => {
     );
     tills = rows;
   } catch (e) { /* devices table may not exist on an old DB — report no tills */ }
-  // `build` = the git sha Railway deployed (empty on CLI `railway up` deploys).
-  // Lets us verify which code is actually serving without guessing.
-  const build = (process.env.RAILWAY_GIT_COMMIT_SHA || '').slice(0, 7) || 'cli-deploy';
+  // `build` = the short commit serving: Railway's git sha on a git deploy, the
+  // deploy-all stamp on a `railway up`, 'cli-deploy' only for a hand-run upload.
+  const build = (process.env.RAILWAY_GIT_COMMIT_SHA || '').slice(0, 7) || BUILD_STAMP.short || 'cli-deploy';
   // SPA-DEPLOY-ALL-001 — booted_at is how scripts/deploy-all.js PROVES a cloud
   // actually restarted on the new code. `build` is empty on CLI deploys and
   // `time` is just now(), so neither can tell "deployed" from "never restarted".
   res.json({
     ok: true, service: 'siamepos-spa', build,
+    commit: BUILD_STAMP.commit || process.env.RAILWAY_GIT_COMMIT_SHA || null,
+    deployed_at: BUILD_STAMP.deployed_at || null,
     booted_at: BOOTED_AT,
     time: new Date().toISOString(),
     tills,

@@ -1,4 +1,4 @@
-// SPA-REGRESSION-001 — the owner's client list holds EVERY client. Until
+// SPA-REGRESSION-001 / SPA-ADMIN-CLIENT-LIST-001 — the owner's client list holds EVERY client. Until
 // 29 Nov 2026 Admin → Clients stopped at the 500 most recent, so Highbury
 // could not find Andrew Clark there (the front Clients tab found him).
 // Korakot: "the 501st client is still a client."

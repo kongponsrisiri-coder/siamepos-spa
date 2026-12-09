@@ -1,3 +1,4 @@
+// SPA-CLIENT-MERGE-002 — merge duplicate clients end to end (cloud + offline till). See FIXED-LOG.md.
 process.env.SYNC_SECRET='t3st'; process.env.DATABASE_URL=process.env.TEST_DATABASE_URL || 'postgres://postgres@127.0.0.1:55432/spatest';
 const R=require('path').resolve(__dirname, '../..') + '/';
 const express=require(R+'node_modules/express'); const { pool, initSchema } = require(R+'src/db/database.js');

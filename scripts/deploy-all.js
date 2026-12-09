@@ -30,6 +30,20 @@
  * Before anything ships, scripts/regression.js runs on the exported commit
  * (SPA-REGRESSION-001); if any check fails, nothing is deployed.
  *
+ * J-0280 (Korakot, 30 Nov 2026 — "fixing what we fixed before") adds four
+ * refusals, each closing a way a fixed bug came back:
+ *   1. The commit must be the PUSHED origin/main. A laptop-only commit can't be
+ *      reviewed, and the next deploy from another checkout silently takes it
+ *      away again. A checkout BEHIND main would take newer fixes away from the
+ *      shops. (--commit <older sha> is allowed as a rollback, with a warning.)
+ *   2. Every fix commit since 9 Dec 2026 that touches the till or the cloud
+ *      must be in FIXED-LOG.md (which npm test ties to a real check).
+ *   3. The demo goes first; the shops (stage 1+) only get a commit that someone
+ *      other than its author reviewed (scripts/review.js ship).
+ *   4. Each cloud and till is STAMPED with the commit (build-stamp.json →
+ *      /api/health `commit`, till /build.json), and a deploy is only "done"
+ *      when the live stamp equals the commit shipped.
+ *
  * Stages run in order and the whole run STOPS at the first failure, so a broken
  * build reaches the demo and goes no further.
  *
@@ -47,6 +61,9 @@ const path  = require('path');
 
 const ROOT     = path.resolve(__dirname, '..');
 const REGISTRY = path.join(__dirname, 'tenants.json');
+const { reviewStatus } = require('./review.js');
+// J-0280 — fixes made from this day on must be in FIXED-LOG.md.
+const FIX_RULE_START = '2026-12-09T00:00:00Z';
 
 // ── arguments ───────────────────────────────────────────────────────────────
 const argv = process.argv.slice(2);
@@ -59,6 +76,8 @@ const STAGE     = opt('stage');
 const COMMIT    = opt('commit') || 'HEAD';
 const API_ONLY  = flag('api-only');
 const TILL_ONLY = flag('till-only');
+let FULL = '';     // the full commit id being shipped (set in main)
+let STAMP = {};    // J-0280 — what every cloud and till is stamped with
 
 // ── output ──────────────────────────────────────────────────────────────────
 const C = { dim: '\x1b[2m', red: '\x1b[31m', green: '\x1b[32m', yellow: '\x1b[33m', bold: '\x1b[1m', off: '\x1b[0m' };
@@ -67,6 +86,8 @@ const step = (m) => console.log(`   ${C.dim}·${C.off} ${m}`);
 const ok   = (m) => console.log(`   ${C.green}✓${C.off} ${m}`);
 const warn = (m) => console.log(`   ${C.yellow}!${C.off} ${m}`);
 const die  = (m) => { console.error(`\n${C.red}✗ ${m}${C.off}\n`); process.exit(1); };
+// A dry run shows every refusal it WOULD make, then carries on printing the plan.
+const refuse = (m) => (DRY ? warn(`${C.red}WOULD REFUSE:${C.off} ${m}`) : die(m));
 
 // ── helpers ─────────────────────────────────────────────────────────────────
 function run(cmd, args, cwd) {
@@ -194,6 +215,59 @@ async function verifyTill(t) {
     die(`${t.name}: the live till does NOT point at ${host}. It was built against the wrong cloud — do not leave this deployed.`);
   }
   ok(`Till live and pointed at ${host}`);
+  // J-0280 — and it is THIS commit's build.
+  const st = await getJson(`${t.till}/build.json?t=${Date.now()}`);
+  if (!st.body || st.body.commit !== FULL) {
+    die(`${t.name}: the live till's build.json says ${st.body && st.body.commit ? st.body.commit.slice(0, 7) : 'nothing'}, not ${FULL.slice(0, 7)}.`);
+  }
+  ok(`till stamp = ${FULL.slice(0, 7)}`);
+}
+
+// ── J-0280 guards ───────────────────────────────────────────────────────────
+
+// 1. Only the pushed origin/main ships (or an older commit on it, as a rollback).
+function assertPushed(full, sha) {
+  try { run('git', ['fetch', '--quiet', 'origin', 'main'], ROOT); }
+  catch { return refuse('could not reach GitHub to prove this commit is pushed (git fetch origin main). Nothing deployed.'); }
+  const main = run('git', ['rev-parse', 'origin/main'], ROOT).trim();
+  if (full === main) { ok(`${sha} is the pushed origin/main`); return; }
+  let onMain = true;
+  try { run('git', ['merge-base', '--is-ancestor', full, main], ROOT); } catch { onMain = false; }
+  if (!onMain) {
+    return refuse(`${sha} is not on the pushed origin/main (${main.slice(0, 7)}).\n` +
+      '      Push it first (git push origin main), then run this again. A commit that only\n' +
+      '      exists on this laptop cannot be reviewed, and the next deploy from another\n' +
+      '      checkout would silently take it away from the shops again.');
+  }
+  const newer = run('git', ['rev-list', '--count', `${full}..${main}`], ROOT).trim();
+  if (COMMIT === 'HEAD') {
+    return refuse(`this checkout is BEHIND origin/main by ${newer} commit(s) (main is ${main.slice(0, 7)}).\n` +
+      '      Deploying it would take those newer fixes away from the shops. Run git pull, then deploy again.');
+  }
+  warn(`ROLLBACK: ${sha} is ${newer} commit(s) older than origin/main — those newer changes will NOT be on the shops.`);
+}
+
+// 2. A fix to the till or the cloud must be in FIXED-LOG.md (npm test ties each
+//    entry to a check that names the ticket).
+function assertFixesLogged(full) {
+  const lines = run('git', ['log', `--since=${FIX_RULE_START}`, '--format=%h%x09%s', full], ROOT).trim().split('\n').filter(Boolean);
+  let fixedLog = '';
+  try { fixedLog = run('git', ['show', `${full}:FIXED-LOG.md`], ROOT); } catch { /* not in this commit */ }
+  const fixes = lines.filter((l) => /^fix\b/i.test(l.split('\t')[1] || ''))
+    .filter((l) => run('git', ['show', '--name-only', '--format=', l.split('\t')[0]], ROOT)
+      .split('\n').some((f) => /^(src\/|client\/src\/|client\/public\/)/.test(f)));
+  const missing = fixes.filter((l) => {
+    const [h, subject] = l.split('\t');
+    const tickets = subject.match(/\b(?:SPA|J)-[A-Z0-9-]*\d+\b/g) || [];
+    return !(tickets.some((t) => fixedLog.includes(`## ${t} —`)) || fixedLog.includes(h));
+  });
+  if (missing.length) {
+    return refuse(`${missing.length} fix commit(s) are not in FIXED-LOG.md:\n` +
+      missing.map((l) => `        ${l}`).join('\n') + '\n' +
+      '      Add an entry for each (what the shop saw, cause, fix, and the check that fails on\n' +
+      '      the old code), commit, push, and deploy that commit. See the top of FIXED-LOG.md.');
+  }
+  ok(fixes.length ? `every fix since 9 Dec is in FIXED-LOG.md (${fixes.length})` : 'no new fixes to log since 9 Dec');
 }
 
 // ── deploy steps ────────────────────────────────────────────────────────────
@@ -217,6 +291,12 @@ async function deployApi(t, src) {
   step('waiting for the cloud to restart…');
   const health = await waitForApi(t, previousBoot);
   ok(`restarted (booted ${health.booted_at})`);
+  // J-0280 — restarted is not enough: prove it is serving THIS commit.
+  if (health.commit !== FULL) {
+    die(`${t.name}: the cloud restarted but /api/health says it is serving ${health.commit ? health.commit.slice(0, 7) : `"${health.build}" (no commit stamp)`}, not ${FULL.slice(0, 7)}.\n` +
+        '      Do not leave this: check the deployment in Railway before re-running.');
+  }
+  ok(`/api/health stamp = ${FULL.slice(0, 7)}`);
   await smokeApi(t);
 }
 
@@ -237,6 +317,7 @@ async function deployTill(t, src) {
   const good = js.some((f) => fs.readFileSync(path.join(assets, f), 'utf8').includes(host));
   if (!good) die(`${t.name}: the build does not contain ${host}. Refusing to deploy it.`);
   ok(`bundle contains ${host}`);
+  fs.writeFileSync(path.join(client, 'dist', 'build.json'), JSON.stringify(STAMP, null, 2) + '\n');   // J-0280
 
   step(`netlify deploy --no-build --site ${t.netlifySite}`);
   try {
@@ -260,14 +341,27 @@ async function deployTill(t, src) {
   if (STAGE) tenants = tenants.filter((t) => String(t.stage) === String(STAGE));
   if (!tenants.length) die(`No tenants matched. Known: ${registry.tenants.map((t) => t.key).join(', ')}`);
 
-  const sha     = run('git', ['rev-parse', '--short', COMMIT], ROOT).trim();
+  FULL          = run('git', ['rev-parse', `${COMMIT}^{commit}`], ROOT).trim();
+  const sha     = run('git', ['rev-parse', '--short', FULL], ROOT).trim();
   const subject = run('git', ['log', '-1', '--format=%s', sha], ROOT).trim();
   const dirty   = run('git', ['status', '--porcelain'], ROOT).trim();
+  STAMP = { commit: FULL, short: sha, subject, deployed_at: new Date().toISOString() };
 
   say(`\n${C.bold}SiamEPOS Spa — staged deploy${C.off}`);
   say(`${C.dim}commit${C.off}  ${sha}  ${subject}`);
   if (dirty) warn('you have uncommitted changes — they will NOT be deployed (a clean copy of the commit is used)');
   if (DRY) say(`${C.yellow}DRY RUN — nothing will be changed${C.off}`);
+
+  // J-0280 — pushed, logged, reviewed.
+  say(`\n${C.bold}checks before anything ships${C.off}`);
+  assertPushed(FULL, sha);
+  assertFixesLogged(FULL);
+  const toShops = tenants.some((t) => t.stage >= 1 && !t.hold);
+  let review = toShops ? reviewStatus(FULL) : { ok: true };
+  if (toShops) {
+    if (review.ok) ok(`independent review: ${review.why}`);
+    else warn(`independent review: ${review.why}\n      The demo will deploy, then this run STOPS before the shops.\n      Reviewer: node scripts/review.js   (then: review.js ship --by <name> "…")`);
+  }
 
   const stages = [...new Set(tenants.map((t) => t.stage))].sort((a, b) => a - b);
   say('');
@@ -294,6 +388,8 @@ async function deployTill(t, src) {
     die('regression checks FAILED — nothing was deployed. See the ✗ lines above.');
   }
   fs.unlinkSync(path.join(src, 'node_modules'));   // the till build does its own npm install in client/
+  // J-0280 — the cloud reads this at boot and reports it in /api/health.
+  fs.writeFileSync(path.join(src, 'build-stamp.json'), JSON.stringify(STAMP, null, 2) + '\n');
   if (!DRY && !API_ONLY) {
     step('npm install (client) — needed to build the tills');
     execSync('npm install --silent', { cwd: path.join(src, 'client'), stdio: ['ignore', 'pipe', 'pipe'] });
@@ -301,6 +397,18 @@ async function deployTill(t, src) {
 
   const done = [];
   for (const s of stages) {
+    // J-0280 — the shops only get a reviewed commit. Asked again here (not just
+    // at the start) because a review may have been recorded while the demo deployed.
+    if (s >= 1 && tenants.some((t) => t.stage === s && !t.hold) && !review.ok) {
+      review = reviewStatus(FULL);
+      if (!review.ok) {
+        fs.rmSync(src, { recursive: true, force: true });
+        refuse(`STOPPED before the shops: ${review.why}\n` +
+          `      ${done.length ? `Done so far: ${done.join(' · ')}. ` : ''}Ask the reviewer to run: node scripts/review.js\n` +
+          `      When it says SHIP, run again with: node scripts/deploy-all.js --stage ${s}${API_ONLY ? ' --api-only' : ''}${TILL_ONLY ? ' --till-only' : ''}`);
+        if (DRY) review = { ok: true };   // dry run: keep printing the plan
+      }
+    }
     say(`\n${C.bold}── stage ${s} ──${C.off}`);
     for (const t of tenants.filter((x) => x.stage === s)) {
       say(`\n${C.bold}${t.name}${C.off} ${C.dim}(${t.key})${C.off}`);

@@ -1,0 +1,149 @@
+# FIXED-LOG — every shop bug we have fixed, and the check that keeps it fixed
+
+Started 9 Dec 2026 (J-0280). Korakot, 30 Nov: "Sam always fix something then
+break another thing" / "fixing what we fixed before". Six spa bugs needed a
+second fix between September and November, and Highbury reported "extended
+hours not counted" three times. Every one of those first fixes shipped without
+a check, so nothing stopped the bug coming back.
+
+## The rule
+
+1. **Before fixing any shop bug, search this file for the shop's words**
+   (`grep -i "rota" FIXED-LOG.md`). If the symptom is here, it is a repeat:
+   read that entry and run its check first. The new fix must keep the old
+   check passing. A repeat that would only pass by changing the old check is
+   the wrong fix.
+2. **Every fix adds an entry here in the same commit**, with a `Check:` line
+   naming the test file(s) that fail on the old code.
+3. It is enforced, not remembered:
+   - `node scripts/deploy-all.js` refuses to ship a `fix…` commit (made on or
+     after 9 Dec 2026) whose ticket, or short commit id, is not in this file.
+   - `npm test` (test/regression/fixed-log.test.js) fails if an entry has no
+     `Check:`, if a listed check file is missing, or if none of them names the
+     ticket.
+
+Entry format. The test reads the `## TICKET —` heading and the `- Check:` line:
+
+```
+## SPA-AREA-WORD-NNN — what the shop saw, in plain words
+- Shop said: who, when, their words
+- Same symptom before: earlier tickets, if any
+- Cause: why it happened
+- Fix: commit — what changed
+- Check: test/regression/<file>.test.js
+- Words: words the shop might use next time
+```
+
+---
+
+## SPA-EXTEND-SAFE-001 — extra time done by another therapist stayed behind when the booking moved
+- Shop said: none. Found by the walk-through test written after SPA-EXTEND-KEEP-001.
+- Same symptom before: SPA-EXTEND-KEEP-001, SPA-HOURS-ACTUAL-001, SPA-TREATWELL-DURATION-001 (all "extended time / length lost")
+- Cause: moving the main booking or changing its length left the hand-over row (`extension_of`) at the old time.
+- Fix: 52e420a — the hand-over part follows the main booking; if its therapist is busy or off shift the move is refused (409 extension_blocked) and nothing is half-moved.
+- Check: test/regression/extend.test.js
+- Words: extend, extended, extra time, hours, ต่อเวลา, hand over, move
+
+## SPA-EXTEND-KEEP-001 — changing the treatment dropped the extended time
+- Shop said: Highbury (MP), 4 Dec 2026: "ร้านนวด ไม่รวม ชม ต่อเวลาให้อีกแล้วนะคะ" (extended hours not counted again). Booking 2216, Kimmy.
+- Same symptom before: SPA-HOURS-ACTUAL-001 (30 Nov), SPA-TREATWELL-DURATION-001 (31 Oct)
+- Cause: extend +15 (09:57), then at checkout the treatment was changed; a different treatment reset the length to the menu length and the +15 vanished (proven from the HTTP logs).
+- Fix: fa9d0b8 — a treatment change keeps the booking's own extension (minutes and price).
+- Check: test/regression/checkout.test.js, test/regression/extend.test.js
+- Words: extend, extended, extra time, hours worked, ต่อเวลา, ชม, change treatment
+
+## SPA-HOURS-ACTUAL-001 — Hours worked ignored extensions
+- Shop said: Highbury, 30 Nov 2026: Nuan's customer extended by 30 min, Therapist performance still said 3h 30m.
+- Same symptom before: SPA-TREATWELL-DURATION-001
+- Cause: the report added up each treatment's menu minutes, not the booking's real length.
+- Fix: 6e531f9 — uses ends_at − starts_at of each closed booking and credits hand-over extension rows to the therapist who did them.
+- Check: test/regression/checkout.test.js, test/regression/extend.test.js
+- Words: hours, hours worked, therapist report, performance, extended, ต่อเวลา
+
+## SPA-TREATWELL-DURATION-001 — 90-minute booking showed as 60, and any edit reset the length
+- Shop said: Highbury, 31 Oct 2026: a customer booked Aromatherapy 90 min on Treatwell, the till showed 60.
+- Cause: the import picked the shortest treatment name instead of the matching length; and every move/edit recomputed the end time from the menu length.
+- Fix: 7aa70a8 — import matches the length first; a move or edit keeps the current length unless a DIFFERENT treatment is chosen.
+- Check: test/regression/treatwell.test.js, test/regression/moves.test.js
+- Words: 90 minutes, 1.5 hours, length, duration, Treatwell, moved, shorter
+
+## SPA-ONLINE-PREPAID-DUE-001 — booking paid in full online, staff took the money again
+- Shop said: Highbury, 30 Nov 2026: £65 paid online at booking, checkout showed "Total £65" with Cash under it, reception took £65 cash again.
+- Cause: the screen, not the server: it did not say "already paid", and "Split" confused staff.
+- Fix: 44b4ac7 — big green "Already paid online — nothing to take" box and a one-tap close.
+- Check: test/regression/checkout.test.js
+- Words: paid online, deposit, full prepay, took twice, website booking, nothing to take
+
+## SPA-ADMIN-CLIENT-LIST-001 — Admin → Clients could not find an older client
+- Shop said: Highbury, 29 Nov 2026: a client missing from Admin → Clients (the front Clients tab found them).
+- Cause: the admin list stopped at the 500 most recent clients.
+- Fix: 79447a5 — every client listed; the cap is gone.
+- Check: test/regression/clients.test.js
+- Words: client missing, can't find client, client list, search
+
+## SPA-TW-PRICE-KEEP-001 — saving the edit pop-up re-priced a Treatwell booking to the shop price
+- Shop said: Highbury, 28 Nov 2026: a Treatwell customer prepaid £75, moved to another therapist, price became the shop's £69.
+- Cause: the pop-up always sends the treatment, and the server re-priced on "sent" instead of "changed".
+- Fix: 4c8397a — only a DIFFERENT treatment re-prices.
+- Check: test/regression/moves.test.js
+- Words: price changed, Treatwell price, wrong price, edit, move
+
+## SPA-ROOM-AUTO-001 — could not move a booking because of a room clash, and the message blamed a therapist
+- Shop said: Highbury, 28 Nov 2026 (video): a booking could not move Nuan → Eakky; the pop-up blamed Money.
+- Cause: the booking kept its auto-given Room 1, which another booking was using; the refusal named the therapist, not the room.
+- Fix: e519268 — a move picks a free room unless staff chose the room; refused only when every room is in use, and says "room".
+- Check: test/regression/moves.test.js
+- Words: can't move, room, busy, refused, drag
+
+---
+
+### The six that needed a second fix (Sep–Nov 2026)
+
+## SPA-ROTA-SEED-002 — every deploy put off-duty therapists back on the rota
+- Shop said: Highbury, 28 Nov 2026: "every time you update, it affects the rota". Aoy and Cover (every day unticked) were back on 10:00–20:00.
+- Same symptom before: SPA-ROTA-SEED-001 (1 Aug 2026, 977d472): the boot "fill missing days" seed overwrote days off.
+- Cause: the first fix removed one boot seed but kept another ("no rota rows = new therapist, give them a week"). No rows is how the owner says "not working".
+- Fix: a49952a — no rota seeding on boot at all; a new therapist gets the default week once, when created.
+- Check: test/regression/restart.test.js, test/regression/repeat-bugs.test.js
+- Words: rota, days off, off duty, working hours, after update, after deploy, 10–20
+
+## SPA-TREATWELL-PREPAID-002 — an unpaid Treatwell booking showed PREPAID at checkout
+- Shop said: Highbury, 15 Nov 2026: an unpaid Treatwell booking ("TW 45 mins unpaid") showed ✅ PREPAID.
+- Same symptom before: SPA-TREATWELL-PREPAID-001 (8 Nov 2026, 4795630): the PREPAID badge was added, trusting a stored default.
+- Cause: the import stored "prepaid" whenever the email said nothing about payment, and -001 showed that guess as fact.
+- Fix: cf17171 — PREPAID only when the email says so; otherwise "Payment not confirmed — check Treatwell Connect"; guest name cleaned of "Repeat Open appointment".
+- Check: test/regression/repeat-bugs.test.js, test/regression/treatwell.test.js
+- Words: prepaid, unpaid, Treatwell, paid, collect, checkout, badge
+
+## SPA-CLIENT-MERGE-002 — merging duplicate clients lost or mixed up details
+- Shop said: Highbury, Aug 2026: receptionists' typos made twin client records that split one person's history. The first merge was rebuilt in Nov to the full ticket.
+- Same symptom before: SPA-CLIENT-MERGE (3 Aug 2026, 6a9b774).
+- Cause: -001 OR-ed consents (one "yes" switched marketing on), dropped a second phone/email, did not add loyalty stamps together, and did not work from the offline till.
+- Fix: 75ebf28 — consent never switched on, unsubscribe sticks, stamps added, other phone/email kept, audit row, offline till upload, possible-duplicates review.
+- Check: test/merge/merge-e2e.js, test/regression/repeat-bugs.test.js
+- Words: merge, duplicate, twin client, same customer twice
+
+## SPA-WIDGET-GROUP-002 — online booking showed one card per length (22 cards)
+- Shop said: Korakot, 27 Sep 2026: Highbury customers scrolled through 22 treatment cards; Jinta showed one per massage.
+- Same symptom before: f945079 (23 Jul 2026), which grouped only identical names.
+- Cause: Highbury writes the length into the name ("Thai massage 60 mins"), so identical-name grouping never merged.
+- Fix: 3c497d1 — group by the name minus a trailing length that matches the treatment's own length.
+- Check: test/regression/repeat-bugs.test.js
+- Words: booking widget, online booking, cards, scroll, treatment list, menu
+
+## SPA-DEVICE-PAIR-002 — a shop could be locked out of its own tablet
+- Shop said: Korakot, 20 Sep 2026, minutes after installing v1.4.0: the app asked for a setup code and the till had no code to give.
+- Same symptom before: SPA-DEVICE-PAIR-001 (20 Sep 2026, 3b9ae52) removed the client list and made a code the only way in.
+- Cause: a code can only be made by someone already signed in, so a tablet that lost its address had no way back.
+- Fix: ff8ecb1 — "No code? Use your spa's address instead", health-checked before use.
+- Check: test/regression/repeat-bugs.test.js
+- Words: tablet, app, setup code, pairing, locked out, address
+- Open (9 Dec 2026): the pairing service lives on spa-api.siamepos.co.uk, which was switched off on 10 Oct, so "Pair a new tablet" cannot make a code at any shop. The no-code route still works. Needs Korakot's decision.
+
+## SPA-BLOCK-DRAG-002 — dragging to block time did nothing
+- Shop said: Sep 2026, the day after -001: with a mouse it looked broken, and on tablets the drag did not work.
+- Same symptom before: SPA-BLOCK-DRAG-001 (6 Sep 2026, 666ba62): press-and-hold 350 ms to block.
+- Cause: mouse users did not know about the hold; on tablets the browser turned the finger movement into a scroll before the hold fired.
+- Fix: a2e7a15 — mouse drags at once; on tablets the 🚫 Block button turns on Block mode (no scrolling) so the finger drags at once.
+- Check: test/regression/repeat-bugs.test.js
+- Words: block time, drag, hold, tablet, scroll, block
