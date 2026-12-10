@@ -6,12 +6,16 @@ const router = express.Router();
 
 // SPA-TREATMENT-STAFF-001 — "Who can do this treatment". Body sends
 // therapist_ids as an array of ids (or a "2,6" string); [] / null / '' =
-// every therapist. Stored as a sorted comma list, NULL for everyone.
+// every therapist. Stored as a sorted comma list, '' for everyone — NOT NULL:
+// the offline till's sync (syncService.upsertRows) skips null columns, so a
+// list cleared to NULL would never reach a till, which would keep filtering
+// to the old therapists (Krit's review, 10 Dec). parseTherapistIds reads ''
+// (and NULL on rows never set) as everyone.
 function normaliseTherapistIds(v) {
-  if (v == null || v === '') return null;
+  if (v == null || v === '') return '';
   const list = Array.isArray(v) ? v : String(v).split(',');
   const ids = [...new Set(list.map((x) => Number(String(x).trim())).filter((n) => Number.isInteger(n) && n > 0))];
-  return ids.length ? ids.sort((a, b) => a - b).join(',') : null;
+  return ids.length ? ids.sort((a, b) => a - b).join(',') : '';
 }
 
 // GET /api/treatments

@@ -45,6 +45,7 @@ finds it).
 - Same symptom before: none. Not a fix coming undone — the link between a treatment and who can do it never existed; Specialisms (SPA-002, May 2026) was always a label.
 - Cause: online booking, reschedules and Treatwell auto-assign offered every therapist on shift for every treatment.
 - Fix: the commit that adds this entry — "Who can do this treatment" on each treatment (`treatments.therapist_ids`, empty = everyone). Enforced in the shared slot finder (online times, Treatwell/any auto-assign, customer reschedule), the pop-up's therapist list and /book; the till may still pick cover but warns (booking form, details sheet, ⚠ on the card). Specialisms now says it is a label only.
+- Follow-up (Krit's review): clearing the list stores '' not NULL, because the offline till's sync skips null columns and would keep the old list.
 - Check: test/regression/treatment-staff.test.js
 - Words: pregnancy, pregnant, คนท้อง, specialism, who can do, only, therapist can't do, wrong therapist, booked online, Friday
 

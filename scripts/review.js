@@ -123,11 +123,14 @@ async function main() {
     console.log(`status      ${s.ok ? `${C.green}cleared${C.off}` : `${C.yellow}not cleared${C.off}`} — ${s.why}\n`);
     if (base === full) { console.log('The shop already runs this commit. Nothing to review.\n'); return; }
     const range = base ? `${base}..${full}` : `${full}~10..${full}`;
+    // Where the diff starts: the shop's live commit, or 10 commits back when it
+    // is unknown (slicing `${full}~10` to 7 chars printed "git diff X X").
+    const from = base ? base.slice(0, 7) : `${short}~10`;
     console.log(`${C.bold}commits${C.off}`); console.log(tryGit('log', '--oneline', range) || '(none)');
     console.log(`\n${C.bold}files${C.off}`); console.log(tryGit('diff', '--stat=100', range.replace('..', ' ').split(' ')[0], full) || '');
     console.log(`
 ${C.bold}How to review${C.off} (you did not write this change; read it cold)
-  1. Read the whole diff:  git diff ${range.split('..')[0].slice(0, 7)} ${short}
+  1. Read the whole diff:  git diff ${from} ${short}
   2. Every fix: is it in FIXED-LOG.md, and does its check fail on the old code?
      If the symptom was fixed before, does the OLD check still pass unchanged?
   3. What else calls the code that changed? Name one thing it could break and

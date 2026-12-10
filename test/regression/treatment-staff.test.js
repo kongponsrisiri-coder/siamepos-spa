@@ -120,7 +120,10 @@ const src = (p) => fs.readFileSync(path.join(ROOT, p), 'utf8');
 
   console.log('Clearing the list:');
   r = await api.j(`/api/treatments/${preg}`, { method: 'PUT', body: { therapist_ids: [] } });
-  ok('empty list = every therapist again', r.s === 200 && r.b?.treatment?.therapist_ids === null, r.b);
+  // Stored as '' not NULL: the offline till's sync skips null columns, so a
+  // NULL would leave a till still filtering to Nuan (Krit's review, 10 Dec).
+  ok('empty list = every therapist again, stored as \'\' so offline tills get it', r.s === 200 && r.b?.treatment?.therapist_ids === '', r.b);
+  ok('the till sync really does skip nulls (why it must not be NULL)', /row\[c\] !== null/.test(src('src/services/syncService.js')));
   r = await api.j(`/api/widget/therapists?date=${fri}&treatment_id=${preg}`);
   ok('Money offered for Pregnancy again', ids(r).includes(money) && r.b?.limited === false, r.b);
 
