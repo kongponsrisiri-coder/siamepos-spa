@@ -73,17 +73,23 @@ async function billsByMethod(baseWhere, params) {
   return { rows };
 }
 
-// SPA-VOUCHER-SPLIT-001 — voucher sales for one day grouped by how they were
-// paid. A 'split' sale adds its split_payments[] parts to cash / card (like a
-// split bill in billsByMethod); a split sale saved before the breakdown
-// existed stays on a 'split' line. Expanded in JS so it runs on PG and SQLite.
-async function voucherSalesByMethodOn(date) {
+// SPA-VOUCHER-SPLIT-001 — voucher sales grouped by how they were paid. A
+// 'split' sale adds its split_payments[] parts to cash / card (like a split
+// bill in billsByMethod); a split sale saved before the breakdown existed
+// stays on a 'split' line. Expanded in JS so it runs on PG and SQLite.
+// SPA-VOUCHER-SPLIT-002 — one helper for a day AND a date range (from/to may
+// be null = open-ended). -001 only fixed the daily Trading / Z report; the
+// month report (Reports → From/To, /reports/therapist) grouped vouchers in SQL
+// by payment_method, so Highbury's Nov session package paid £60 cash +
+// £112.50 card sat on a "Split £172.50" card and the £60 was missing from Cash.
+async function voucherSalesByMethod(from, to) {
   const { rows } = await pool.query(
     `SELECT payment_method, channel, initial_value, split_payments
        FROM vouchers
-      WHERE purchased_at::date = $1::date
+      WHERE ($1::date IS NULL OR purchased_at::date >= $1::date)
+        AND ($2::date IS NULL OR purchased_at::date <= $2::date)
         AND COALESCE(payment_method, '') <> 'comp'`,
-    [date],
+    [from || null, to || null],
   );
   const agg = {};
   const add = (method, channel, amount) => {
@@ -108,6 +114,7 @@ async function voucherSalesByMethodOn(date) {
       .sort((a, b) => b.revenue - a.revenue),
   };
 }
+const voucherSalesByMethodOn = (date) => voucherSalesByMethod(date, date);
 
 // SPA-REVENUE-CLARITY — split a day's/range's payments into two clear groups so
 // the "by payment method" view is easy to understand and reconciles to revenue:
@@ -272,7 +279,7 @@ router.get('/trading', requireRole('admin', 'manager'), async (req, res) => {
          AND COALESCE(payment_method, '') <> 'comp'`,
       [date],
     );
-    const voucherSalesByMethod = await voucherSalesByMethodOn(date);
+    const vByMethod = await voucherSalesByMethodOn(date);
     // SPA-PAY-001 — online deposits collected today (separate from
     // bill revenue: money landed in the spa's Stripe account when the
     // customer booked online, regardless of whether they've arrived).
@@ -304,7 +311,7 @@ router.get('/trading', requireRole('admin', 'manager'), async (req, res) => {
     // Cash-basis revenue + the clear two-group payment breakdown.
     const od = onlineDeposits.rows[0];
     const prepayCount = Number(od.count_pending) + Number(od.count_consumed) + Number(od.count_forfeit);
-    const pb = buildPaymentBreakdown(byMethod.rows, voucherSalesByMethod.rows, { total: Number(od.total_taken || 0), count: prepayCount });
+    const pb = buildPaymentBreakdown(byMethod.rows, vByMethod.rows, { total: Number(od.total_taken || 0), count: prepayCount });
     const billMoneyIn = byMethod.rows.filter((r) => MONEY_IN_METHODS.has(r.payment_method)).reduce((s, r) => s + Number(r.revenue || 0), 0);
     // Cash-drawer reconciliation, mirroring the Z report: net cash = cash
     // physically taken today − expenses paid out of the drawer.
@@ -365,7 +372,7 @@ router.get('/trading', requireRole('admin', 'manager'), async (req, res) => {
       voucher_sales: {
         count:  voucherSales.rows[0].count,
         total:  voucherSales.rows[0].total,
-        by_payment_method: voucherSalesByMethod.rows,
+        by_payment_method: vByMethod.rows,
       },
       online_deposits: { ...od, ...(await loadOnlineDepositDetail(pool, date)) },
       petty_cash: {
@@ -549,18 +556,8 @@ router.get('/therapist', requireRole('admin', 'manager'), async (req, res) => {
       [from || null, to || null],
     );
     // Voucher sales + online prepayments over the range, for the clear breakdown.
-    const vSales = await pool.query(
-      `SELECT COALESCE(payment_method, 'card') AS payment_method,
-              COALESCE(channel, 'till') AS channel,
-              COUNT(*)::int AS n,
-              COALESCE(SUM(initial_value), 0)::numeric AS revenue
-       FROM vouchers
-       WHERE ($1::date IS NULL OR purchased_at::date >= $1::date)
-         AND ($2::date IS NULL OR purchased_at::date <= $2::date)
-         AND COALESCE(payment_method, '') <> 'comp'
-       GROUP BY COALESCE(payment_method, 'card'), COALESCE(channel, 'till')`,
-      [from || null, to || null],
-    );
+    // SPA-VOUCHER-SPLIT-002 — same split-aware helper as the daily reports.
+    const vSales = await voucherSalesByMethod(from, to);
     const dep = await pool.query(
       `SELECT (COUNT(*) FILTER (WHERE payment_status IN ('deposit_paid','fully_paid','forfeit')))::int AS count,
               COALESCE(SUM(deposit_amount) FILTER (WHERE payment_status IN ('deposit_paid','fully_paid','forfeit')), 0)::numeric AS total
@@ -667,7 +664,7 @@ router.get('/z-report', requireRole('admin', 'manager'), async (req, res) => {
          AND COALESCE(payment_method, '') <> 'comp'`,
       [date],
     );
-    const voucherSalesByMethod = await voucherSalesByMethodOn(date);
+    const vByMethod = await voucherSalesByMethodOn(date);
     // SPA-PETTYCASH-001 — cash paid OUT of the drawer today for expenses.
     // Not revenue; it reduces the cash that should be in the drawer at close.
     const pettyCash = await pool.query(
@@ -688,7 +685,7 @@ router.get('/z-report', requireRole('admin', 'manager'), async (req, res) => {
     // the accrual (services-delivered) basis for the VAT record.
     const zod = onlineDeposits.rows[0];
     const zPrepayCount = Number(zod.count_pending) + Number(zod.count_consumed) + Number(zod.count_forfeit);
-    const pb = buildPaymentBreakdown(byMethod.rows, voucherSalesByMethod.rows, { total: Number(zod.total_taken || 0), count: zPrepayCount });
+    const pb = buildPaymentBreakdown(byMethod.rows, vByMethod.rows, { total: Number(zod.total_taken || 0), count: zPrepayCount });
     const billMoneyIn = byMethod.rows.filter((r) => MONEY_IN_METHODS.has(r.payment_method)).reduce((s, r) => s + Number(r.revenue || 0), 0);
     // SPA-PETTYCASH-001 — cash-drawer reconciliation. `cash_taken` is the CASH
     // physically received today (cash bills + cash-bought vouchers, from the
@@ -710,7 +707,7 @@ router.get('/z-report', requireRole('admin', 'manager'), async (req, res) => {
       voucher_sales: {
         count: voucherSales.rows[0].count,
         total: voucherSales.rows[0].total,
-        by_payment_method: voucherSalesByMethod.rows,
+        by_payment_method: vByMethod.rows,
       },
       petty_cash: {
         total: +pettyTotal.toFixed(2),

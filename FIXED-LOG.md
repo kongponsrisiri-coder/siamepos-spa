@@ -40,6 +40,14 @@ finds it).
 
 ---
 
+## SPA-VOUCHER-SPLIT-002 — month report put a cash + card package sale on its own "Split" card, so Cash was £60 short
+- Shop said: Highbury, 10 Dec 2026, on the November report: "แต่ถ้าเข้าไปใน bills บวกมือ cash = £390" (report Cash £772). £772 was right (£390 cash bills + £292 cash part of 6 split bills + £90 voucher sold for cash), but a session package paid £60 cash + £112.50 card showed as "Split £172.50" instead of in Cash and Card.
+- Same symptom before: SPA-VOUCHER-SPLIT-001 (ce15f8b) fixed this for the daily Trading and Z report only. Sept 2026 cash question (£1,276) had the same "cash = bills + split parts + vouchers" answer.
+- Cause: Reports → From/To (/reports/therapist) grouped voucher sales by payment_method in SQL instead of using the split-aware helper.
+- Fix: the commit that adds this entry — one voucherSalesByMethod(from, to) helper for the daily, Z and month reports.
+- Check: test/regression/checkout.test.js
+- Words: cash, cash total, split, voucher, package, sessions, month report, report doesn't match, บวกมือ, เงินสด
+
 ## SPA-TREATMENT-STAFF-001 — a customer booked Pregnancy Massage online with a therapist who doesn't do it, on a day nobody who does it works
 - Shop said: Highbury on WhatsApp, 10 Dec 2026: "ลค บุ๊ค ออนไลน์ คนท้อง มาได้อย่างไรคะ วันศุกร ซึ่งเราไม่มีในวันศุกค่ะ" (an online booking for Fri 11 Dec, Pregnancy Massage 60 with Money, requested by the customer). They had typed "Pregnancy Massage" into Nuan's Specialisms and thought that limited it.
 - Same symptom before: none. Not a fix coming undone — the link between a treatment and who can do it never existed; Specialisms (SPA-002, May 2026) was always a label.

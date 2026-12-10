@@ -176,6 +176,31 @@ const { pool, ok } = h;
   r = await api.j('/api/vouchers', { method: 'POST', body: { value: 40, purchased_by: 'Buyer', purchased_for: 'Friend', payment_method: 'card' } });
   ok('sell a £40 gift voucher by card', r.s === 200 || r.s === 201, r.b);
 
+  // SPA-VOUCHER-SPLIT-002 — Highbury, Nov 2026: a session package paid £60
+  // cash + £112.50 card showed on its own "Split £172.50" card in the MONTH
+  // report (Reports → From/To) and the £60 was missing from Cash. -001 had
+  // only fixed the daily Trading / Z report.
+  console.log('Split voucher / package sale in every report (SPA-VOUCHER-SPLIT-002):');
+  const month = async () => {
+    const rr = await api.j(`/api/reports/therapist?from=${today}&to=${today}`);
+    const m = {};
+    for (const x of rr.b?.payment_breakdown?.money_taken || []) m[x.payment_method] = Number(x.revenue);
+    return m;
+  };
+  const vm0 = await month(), vd0 = await money();
+  r = await api.j('/api/vouchers', { method: 'POST', body: {
+    value: 172.5, voucher_type: 'sessions', total_sessions: 5, purchased_by: 'Buyer', payment_method: 'split',
+    split_payments: [{ method: 'cash', amount: 60 }, { method: 'card', amount: 112.5 }] } });
+  ok('sell a £172.50 package: £60 cash + £112.50 card', r.s === 200 || r.s === 201, r.b);
+  const vm1 = await month(), vd1 = await money();
+  const vmd = (k) => Math.round(((vm1[k] || 0) - (vm0[k] || 0)) * 100) / 100;
+  const vdd = (k) => Math.round(((vd1[k] || 0) - (vd0[k] || 0)) * 100) / 100;
+  ok('month report: Cash +£60, Card +£112.50', vmd('cash') === 60 && vmd('card') === 112.5, { vm0, vm1 });
+  ok('month report: no "Split" line', !('split' in vm1), vm1);
+  ok('daily Trading agrees: Cash +£60, Card +£112.50', vdd('cash') === 60 && vdd('card') === 112.5, { vd0, vd1 });
+  const zz = await api.j(`/api/reports/z-report?date=${today}`);
+  ok('Z report has no "Split" line either', !(zz.b?.payment_breakdown?.money_taken || []).some((x) => x.payment_method === 'split'), zz.b?.payment_breakdown);
+
   api.close();
   h.done();
 })().catch((e) => { console.log('CRASH', e); process.exit(1); });
