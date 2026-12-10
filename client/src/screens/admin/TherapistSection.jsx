@@ -104,6 +104,11 @@ export default function TherapistSection() {
                   placeholder="e.g. Deep tissue, Hot stone"
                   onChange={(e) => setEdit({ ...editing, specialisms: e.target.value })}
                 />
+                {/* SPA-TREATMENT-STAFF-001 — Highbury typed "Pregnancy Massage"
+                    here expecting it to limit bookings; it never did. */}
+                <div className="muted" style={{ fontSize: 11, marginTop: 3 }}>
+                  This is a label only — it doesn’t limit bookings. To choose who can do a treatment, go to Treatments → Edit → “Who can do this treatment”.
+                </div>
               </div>
               <div>
                 <label>Photo URL <span className="muted" style={{ fontSize: 12 }}>(square headshot, shown on the widget + demo site)</span></label>

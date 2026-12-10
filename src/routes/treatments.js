@@ -4,6 +4,16 @@ const { pool } = require('../db/dbAdapter');
 
 const router = express.Router();
 
+// SPA-TREATMENT-STAFF-001 — "Who can do this treatment". Body sends
+// therapist_ids as an array of ids (or a "2,6" string); [] / null / '' =
+// every therapist. Stored as a sorted comma list, NULL for everyone.
+function normaliseTherapistIds(v) {
+  if (v == null || v === '') return null;
+  const list = Array.isArray(v) ? v : String(v).split(',');
+  const ids = [...new Set(list.map((x) => Number(String(x).trim())).filter((n) => Number.isInteger(n) && n > 0))];
+  return ids.length ? ids.sort((a, b) => a - b).join(',') : null;
+}
+
 // GET /api/treatments
 //   ?include_inactive=1 — admin view, returns hidden treatments too
 //   ?with_booking_count=1 — adds booking_count + last_booked_at columns
@@ -50,15 +60,15 @@ router.get('/categories', async (_req, res) => {
 
 // POST /api/treatments
 router.post('/', requireRole('admin', 'manager'), async (req, res) => {
-  const { category_id, name, duration_minutes, price, description, online_bookable } = req.body || {};
+  const { category_id, name, duration_minutes, price, description, online_bookable, therapist_ids } = req.body || {};
   if (!name || !duration_minutes || price == null) {
     return res.status(400).json({ error: 'name, duration_minutes, price required' });
   }
   try {
     const { rows } = await pool.query(
-      `INSERT INTO treatments (category_id, name, duration_minutes, price, description, online_bookable)
-       VALUES ($1, $2, $3, $4, $5, COALESCE($6, TRUE)) RETURNING *`,
-      [category_id || null, name, duration_minutes, price, description || null, online_bookable],
+      `INSERT INTO treatments (category_id, name, duration_minutes, price, description, online_bookable, therapist_ids)
+       VALUES ($1, $2, $3, $4, $5, COALESCE($6, TRUE), $7) RETURNING *`,
+      [category_id || null, name, duration_minutes, price, description || null, online_bookable, normaliseTherapistIds(therapist_ids)],
     );
     res.status(201).json({ treatment: rows[0] });
   } catch (err) {
@@ -72,6 +82,13 @@ router.put('/:id', requireRole('admin', 'manager'), async (req, res) => {
   const id = Number(req.params.id);
   const { category_id, name, duration_minutes, price, description, active, online_bookable } = req.body || {};
   try {
+    // SPA-TREATMENT-STAFF-001 — only touch the list when the body carries it
+    // (Hide/Restore send { active } alone and must not wipe it). Sending
+    // [] / null clears it back to "every therapist".
+    if (req.body && Object.prototype.hasOwnProperty.call(req.body, 'therapist_ids')) {
+      await pool.query('UPDATE treatments SET therapist_ids = $2 WHERE id = $1',
+        [id, normaliseTherapistIds(req.body.therapist_ids)]);
+    }
     const { rows } = await pool.query(
       `UPDATE treatments SET
          category_id      = COALESCE($2, category_id),

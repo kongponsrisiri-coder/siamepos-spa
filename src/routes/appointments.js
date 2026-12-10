@@ -115,6 +115,7 @@ router.get('/', async (req, res) => {
     const { rows } = await pool.query(
       `SELECT a.*,
               t.name AS treatment_name, t.duration_minutes,
+              t.therapist_ids AS treatment_therapist_ids,
               c.name AS client_name, c.phone AS client_phone,
               th.name AS therapist_name,
               th.specialisms AS therapist_specialisms,
@@ -152,10 +153,14 @@ router.get('/availability', async (req, res) => {
     if (!treatment_id || !date) {
       return res.status(400).json({ error: 'treatment_id + date required' });
     }
+    // SPA-TREATMENT-STAFF-001 — "any therapist" only offers people who do
+    // this treatment; a therapist the till NAMES is allowed through (cover
+    // for a sick colleague) and the booking form shows the warning.
     const slots = await computeAvailability({
       treatment_id: Number(treatment_id),
       date,
       therapist_id: therapist_id ? Number(therapist_id) : null,
+      staff_override: !!therapist_id,
     });
     res.json({ slots });
   } catch (err) {

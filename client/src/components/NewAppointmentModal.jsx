@@ -9,6 +9,7 @@
 import React, { useEffect, useState } from 'react';
 import { api } from '../api.js';
 import { PossibleMatchesLabel } from './ClientMatchUI.jsx'; // SPA-CLIENT-FUZZY-001
+import { allowedFor, canDo, allowedNames } from '../treatmentStaff.js'; // SPA-TREATMENT-STAFF-001
 
 // SPA-TREATWELL-COLOR — small inline selector for the Treatwell
 // payment type. Drives the timeline colour (green = full prepay,
@@ -1054,9 +1055,12 @@ export default function NewAppointmentModal({
                     <option value="">Any available</option>
                     {onShift.map(t => {
                       const hours = workHoursOn(t.id, date, weeklyRota, rotaOverrides);
+                      // SPA-TREATMENT-STAFF-001 — still pickable (cover for a
+                      // sick colleague), but labelled.
+                      const notOnList = !canDo(allowedFor(selectedTreatment), t.id);
                       return (
                         <option key={t.id} value={t.id}>
-                          {t.name}{hours ? ` · ${hours}` : ''}
+                          {t.name}{hours ? ` · ${hours}` : ''}{notOnList ? ' · doesn’t do this treatment' : ''}
                         </option>
                       );
                     })}
@@ -1073,6 +1077,31 @@ export default function NewAppointmentModal({
                   No therapists on shift on this date.
                 </div>
               )}
+              {/* SPA-TREATMENT-STAFF-001 — the treatment's "Who can do it"
+                  list. Red when the picked therapist isn't on it (allowed —
+                  reception may need cover — but never silently); a quiet
+                  note on "Any available" saying who does it. */}
+              {(() => {
+                const allowed = allowedFor(selectedTreatment);
+                if (!allowed) return null;
+                const who = allowedNames(allowed, therapists);
+                const th = therapistId ? therapists.find(t => t.id === Number(therapistId)) : null;
+                if (th && !canDo(allowed, th.id)) {
+                  return (
+                    <div data-testid="treatment-staff-warning" style={{ fontSize: 12, marginTop: 6, background: '#fee2e2', border: '1px solid #fca5a5', color: '#991b1b', borderRadius: 8, padding: '7px 10px', fontWeight: 600 }}>
+                      ⚠ {th.name} doesn’t do {selectedTreatment.name} — only {who}. You can still book it if you’ve checked.
+                    </div>
+                  );
+                }
+                if (!th) {
+                  return (
+                    <div className="muted" style={{ fontSize: 12, marginTop: 4 }}>
+                      Only {who} {allowed.length === 1 ? 'does' : 'do'} this treatment.
+                    </div>
+                  );
+                }
+                return null;
+              })()}
               {/* SPA-INDICATORS-001 — pregnancy: steer toward a trained
                   therapist. Amber when none picked yet; red when the picked
                   one has no pregnancy specialism listed; green when they do. */}

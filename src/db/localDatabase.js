@@ -448,7 +448,8 @@ async function initSchema() {
       price             REAL NOT NULL DEFAULT 0,
       description       TEXT,
       active            INTEGER NOT NULL DEFAULT 1,
-      online_bookable   INTEGER NOT NULL DEFAULT 1
+      online_bookable   INTEGER NOT NULL DEFAULT 1,
+      therapist_ids     TEXT
     );
 
     CREATE TABLE IF NOT EXISTS therapists (
@@ -1021,6 +1022,7 @@ async function initSchema() {
 function runMigrations() {
   // treatments
   addColumnIfMissing('treatments', 'online_bookable', 'INTEGER NOT NULL DEFAULT 1');
+  addColumnIfMissing('treatments', 'therapist_ids',   'TEXT'); // SPA-TREATMENT-STAFF-001
 
   // therapists
   addColumnIfMissing('therapists', 'specialisms', 'TEXT');

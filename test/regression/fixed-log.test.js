@@ -33,7 +33,7 @@ heads.forEach((m, i) => {
   ok(`${ticket}: check file(s) exist`, files.length > 0 && missing.length === 0, missing);
   const named = files.filter((f) => !missing.includes(f) && fs.readFileSync(path.join(ROOT, f), 'utf8').includes(ticket));
   ok(`${ticket}: a check file names the ticket`, named.length > 0, files);
-  ok(`${ticket}: says what the shop saw and the fix commit`, /^- Shop said: /m.test(body) && /^- Fix: [0-9a-f]{7}/m.test(body));
+  ok(`${ticket}: says what the shop saw and the fix commit`, /^- Shop said: /m.test(body) && /^- Fix: ([0-9a-f]{7}|the commit that adds this entry)/m.test(body));
 });
 
 console.log(`\n${pass} passed, ${fail} failed`);

@@ -6,7 +6,7 @@ const Stripe = require('stripe');
 const { gateway, piFee } = require('../services/stripeGateway'); // SIAMPAY-002
 const { promoFor, applyPromo } = require('../services/promotions'); // SPA-PROMO-TIME-001
 const { pool } = require('../db/dbAdapter');
-const { computeAvailability, getTherapistWorkingWindow, londonDateString } = require('../services/availability');
+const { computeAvailability, getTherapistWorkingWindow, londonDateString, treatmentTherapistIds, therapistCanDo } = require('../services/availability');
 const { sendBookingConfirmation, sendVoucherGiftEmail, sendOwnerNewBookingEmail, sendBookingSms, parseBookingToken } = require('../services/emailService');
 const voucherWalletPass   = require('../services/voucherWalletPass');   // Apple Wallet .pkpass
 const voucherGoogleWallet = require('../services/voucherGoogleWallet'); // Google Wallet save link
@@ -134,18 +134,25 @@ router.get('/branding', async (_req, res) => {
 //                      date (weekly_rota + per-date overrides). Used by
 //                      the booking widget so the customer can only pick
 //                      from people who are working on their chosen day.
+//   ?treatment_id=N  — SPA-TREATMENT-STAFF-001: only therapists who do
+//                      that treatment ("Who can do this treatment" on the
+//                      treatment). `limited: true` tells the widget the list
+//                      was cut down, so an empty day can say why.
 // Filters to role='therapist' so the public widget never shows admin /
 // manager / reception staff as bookable practitioners.
 router.get('/therapists', async (req, res) => {
-  const { date } = req.query;
+  const { date, treatment_id } = req.query;
   try {
-    const { rows } = await pool.query(
+    let { rows } = await pool.query(
       `SELECT id, name, specialisms, photo_url
        FROM therapists
        WHERE active = TRUE AND role = 'therapist'
        ORDER BY name`,
     );
-    if (!date) return res.json({ therapists: rows });
+    const allowed = treatment_id ? await treatmentTherapistIds(Number(treatment_id)) : null;
+    if (allowed) rows = rows.filter((t) => therapistCanDo(allowed, t.id));
+    const limited = !!allowed;
+    if (!date) return res.json({ therapists: rows, limited });
 
     // Filter by working window on the given date.
     const working = [];
@@ -157,7 +164,7 @@ router.get('/therapists', async (req, res) => {
         working.push({ ...t, work_start: sh, work_end: eh });
       }
     }
-    res.json({ therapists: working });
+    res.json({ therapists: working, limited });
   } catch (err) {
     console.error('[widget] therapists', err);
     res.status(500).json({ error: 'server error' });
@@ -184,10 +191,17 @@ router.get('/availability', async (req, res) => {
       [Number(treatment_id)],
     );
     if (!tr.rows[0]) return res.status(400).json({ error: 'This treatment isn’t available for online booking' });
+    // SPA-TREATMENT-STAFF-001 — a therapist who doesn't do this treatment is
+    // never offered by the widget, so a name here is stale: the my-booking
+    // page of a booking made before the shop set "Who can do it". Show the
+    // times of whoever DOES do it (the reschedule then moves the booking to
+    // them) instead of "no times" on every date.
+    let tid = therapist_id ? Number(therapist_id) : null;
+    if (tid && !therapistCanDo(await treatmentTherapistIds(Number(treatment_id)), tid)) tid = null;
     const slots = await computeAvailability({
       treatment_id: Number(treatment_id),
       date,
-      therapist_id: therapist_id ? Number(therapist_id) : null,
+      therapist_id: tid,
     });
     // SPA-NO-PAST — drop slots whose start time is in the past.
     // A small lead-time buffer prevents "book a slot starting in 2
@@ -311,6 +325,16 @@ router.post('/book', async (req, res) => {
   }
   if (startsAt.getTime() < Date.now()) {
     return res.status(400).json({ error: 'cannot book in the past' });
+  }
+
+  // SPA-TREATMENT-STAFF-001 — a named therapist must do this treatment.
+  // Checked BEFORE the deposit so nobody pays for a booking we then refuse.
+  // (computeAvailability below enforces it too; this just says why.)
+  if (b.therapist_id) {
+    const allowed = await treatmentTherapistIds(Number(b.treatment_id));
+    if (!therapistCanDo(allowed, b.therapist_id)) {
+      return res.status(409).json({ error: 'That therapist doesn’t do this treatment — please choose another therapist or “Any available”.' });
+    }
   }
 
   // ── Verify deposit payment up-front if policy requires one ────────

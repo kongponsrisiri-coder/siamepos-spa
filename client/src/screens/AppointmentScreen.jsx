@@ -8,6 +8,17 @@ import NewAppointmentModal from '../components/NewAppointmentModal.jsx';
 import BlockTimeModal from '../components/BlockTimeModal.jsx';
 import ExtendModal from '../components/ExtendModal.jsx'; // SPA-EXTEND-001
 import MarketplacePayBadge from '../components/MarketplacePayBadge.jsx'; // SPA-TREATWELL-PREPAID-001
+import { allowedFor, canDo, allowedNames } from '../treatmentStaff.js'; // SPA-TREATMENT-STAFF-001
+
+// SPA-TREATMENT-STAFF-001 — a booking whose therapist isn't on the
+// treatment's "Who can do it" list (booked before the shop set it, or the
+// till chose cover). Returns the warning text, or null when fine.
+function staffMismatch(appt, therapists) {
+  if (!appt || appt.source === 'block' || !appt.therapist_id) return null;
+  const allowed = allowedFor(appt);
+  if (canDo(allowed, appt.therapist_id)) return null;
+  return `${appt.therapist_name || 'This therapist'} doesn’t do this treatment — only ${allowedNames(allowed, therapists)}`;
+}
 
 // ── Helpers ───────────────────────────────────────────────────────────────────
 function todayISO() { const d = new Date(); return `${d.getFullYear()}-${String(d.getMonth()+1).padStart(2,'0')}-${String(d.getDate()).padStart(2,'0')}`; }
@@ -168,8 +179,9 @@ function toLocalMins(iso) { const d = new Date(iso); return d.getHours() * 60 + 
 // ── Mobile action sheet ───────────────────────────────────────────────────────
 // Slides up from bottom when owner taps an appointment on their phone.
 // Shows full details + tap-to-call + action buttons.
-function MobileActionSheet({ appt, onClose, onEdit, onStatus, onCheckout, onSwapRequest, onRemoveBlock, onExtend, onMoveRequest }) {
+function MobileActionSheet({ appt, therapists, onClose, onEdit, onStatus, onCheckout, onSwapRequest, onRemoveBlock, onExtend, onMoveRequest }) {
   const s = apptStyle(appt);
+  const mismatch = staffMismatch(appt, therapists); // SPA-TREATMENT-STAFF-001
   // SPA-BLOCK-EASY-001 — a time block is not a booking: no client, no
   // treatment, no checkout. The sheet collapses to "what is this" + Remove.
   const isBlock = appt.source === 'block';
@@ -238,6 +250,11 @@ function MobileActionSheet({ appt, onClose, onEdit, onStatus, onCheckout, onSwap
               );
             })()}
             {appt.room_name      && <span>🚪 {appt.room_name}</span>}
+          </div>
+        )}
+        {mismatch && (
+          <div data-testid="treatment-staff-mismatch" style={{ fontSize: 13, background: '#fee2e2', border: '1px solid #fca5a5', color: '#991b1b', borderRadius: 8, padding: '7px 10px', fontWeight: 700, marginBottom: 12 }}>
+            ⚠ {mismatch}. Move or swap it.
           </div>
         )}
 
@@ -1198,6 +1215,10 @@ function TimelineView({ appointments, therapistColumns, workingTherapists, selec
                         {Boolean(a.client_pregnant) && !isBlockAppt && (
                           <span style={{ marginRight: 3 }} title="Pregnancy — assign a pregnancy-trained therapist">🤰</span>
                         )}
+                        {/* SPA-TREATMENT-STAFF-001 — therapist not on the treatment's list */}
+                        {staffMismatch(a, []) && (
+                          <span style={{ marginRight: 3 }} title="This therapist doesn’t do this treatment — tap for details">⚠️</span>
+                        )}
                         {isBlockAppt ? '🚫 Blocked' : (a.client_name || 'Walk-in')}
                       </div>
                       {/* Treatment — show if enough vertical space.
@@ -1961,6 +1982,11 @@ export default function AppointmentScreen() {
                       {selected.status.replace('_', ' ')}
                     </span>
                   </div>
+                  {staffMismatch(selected, allTherapists) && (
+                    <div style={{ marginTop: 6, display: 'inline-block', fontSize: 12, background: '#fee2e2', color: '#991b1b', borderRadius: 6, padding: '2px 10px', fontWeight: 800 }}>
+                      ⚠ {staffMismatch(selected, allTherapists)}. Move or swap it.
+                    </div>
+                  )}
                 </div>
                 <div style={{ display: 'flex', gap: 8, flexWrap: 'wrap' }}>
                   <button style={{ background: 'rgba(255,255,255,0.15)', color: 'white', border: '1px solid rgba(255,255,255,0.3)', borderRadius: 7, padding: '7px 14px', cursor: 'pointer' }}
@@ -2102,6 +2128,7 @@ export default function AppointmentScreen() {
       {selected && isMobile && !pastLocked && (
         <MobileActionSheet
           appt={selected}
+          therapists={allTherapists}
           onClose={() => setSelected(null)}
           onEdit={appt => setModal({ appointment: appt })}
           onStatus={setStatus}

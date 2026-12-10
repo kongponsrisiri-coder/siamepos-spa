@@ -17,7 +17,7 @@ const express = require('express');
 const Stripe = require('stripe');
 const { gateway } = require('../services/stripeGateway'); // SIAMPAY-002
 const { pool } = require('../db/dbAdapter');
-const { computeAvailability, isTherapistWorking } = require('../services/availability');
+const { computeAvailability, isTherapistWorking, treatmentTherapistIds, therapistCanDo } = require('../services/availability');
 const {
   parseBookingToken,
   sendBookingRescheduled,
@@ -204,9 +204,21 @@ router.put('/by-token/:token', async (req, res) => {
   // Run the same availability + rota checks the widget uses on first book.
   const duration = Number(cur.duration_minutes);
   const newEndsAt = new Date(new Date(b.starts_at).getTime() + duration * 60_000);
-  const requestedTherapistId = b.therapist_id !== undefined
+  let requestedTherapistId = b.therapist_id !== undefined
     ? (b.therapist_id ? Number(b.therapist_id) : null)
     : cur.therapist_id;
+
+  // SPA-TREATMENT-STAFF-001 — only therapists who do this treatment. A
+  // therapist the customer NAMES must be on the list; a booking that is
+  // already with someone off the list (made before the shop set it) moves to
+  // whoever on the list is free rather than failing.
+  const allowed = await treatmentTherapistIds(cur.treatment_id);
+  if (requestedTherapistId && !therapistCanDo(allowed, requestedTherapistId)) {
+    if (b.therapist_id !== undefined) {
+      return res.status(409).json({ error: 'That therapist doesn’t do this treatment — please choose another therapist.' });
+    }
+    requestedTherapistId = null;
+  }
 
   if (requestedTherapistId) {
     const rotaCheck = await isTherapistWorking(requestedTherapistId, b.starts_at, newEndsAt.toISOString());

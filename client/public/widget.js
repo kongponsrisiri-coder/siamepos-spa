@@ -150,6 +150,7 @@
       treatments: [],
       treatmentId: null,
       therapists: [],
+      therapistsLimited: false, // SPA-TREATMENT-STAFF-001 — list cut to who does this treatment
       therapistId: null,       // null = "Any available"
       date: todayISO(),
       slots: [],
@@ -224,10 +225,17 @@
   // SPA-DATE-FIRST — reload the therapist list filtered to on-shift
   // therapists for the selected date. Called on open + whenever the
   // customer changes the date in step 2.
+  // SPA-TREATMENT-STAFF-001 — also filtered to the therapists who do the
+  // chosen treatment (the shop's "Who can do this treatment" list), so a
+  // customer can't pick someone who doesn't do it.
   function loadTherapistsForDate(date) {
-    var qs = date ? ('?date=' + date) : '';
+    var params = [];
+    if (date) params.push('date=' + date);
+    if (state.treatmentId) params.push('treatment_id=' + state.treatmentId);
+    var qs = params.length ? ('?' + params.join('&')) : '';
     api('/therapists' + qs).then(function (r) {
       state.therapists = r.therapists || [];
+      state.therapistsLimited = !!r.limited;
       // If the previously-picked therapist isn't on shift on the new
       // date, drop them back to "Any available" — they'd hit "0 slots"
       // anyway, this just makes the reason visible.
@@ -507,7 +515,8 @@
       h('button', {
         className: 'ses-btn primary',
         disabled: !state.treatmentId,
-        onClick: function () { go(2); },
+        // Reload the therapist list for THIS treatment (SPA-TREATMENT-STAFF-001).
+        onClick: function () { go(2); loadTherapistsForDate(state.date); },
       }, ['Continue']),
     ]));
     return wrap;
@@ -574,7 +583,9 @@
 
     if (!state.therapists.length) {
       wrap.appendChild(h('div', { className: 'ses-muted', style: 'margin-top:8px' }, [
-        'No therapists are on shift this date — please pick another day.',
+        state.therapistsLimited
+          ? 'This treatment is only done by some of our therapists, and none of them are working on this date — please pick another day.'
+          : 'No therapists are on shift this date — please pick another day.',
       ]));
     } else {
       state.therapists.forEach(function (t) {

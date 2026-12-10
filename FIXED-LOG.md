@@ -34,7 +34,19 @@ Entry format. The test reads the `## TICKET —` heading and the `- Check:` line
 - Words: words the shop might use next time
 ```
 
+A commit cannot contain its own id, so an entry written in the fix commit says
+`- Fix: the commit that adds this entry — …` (`git log -S "## TICKET" FIXED-LOG.md`
+finds it).
+
 ---
+
+## SPA-TREATMENT-STAFF-001 — a customer booked Pregnancy Massage online with a therapist who doesn't do it, on a day nobody who does it works
+- Shop said: Highbury on WhatsApp, 10 Dec 2026: "ลค บุ๊ค ออนไลน์ คนท้อง มาได้อย่างไรคะ วันศุกร ซึ่งเราไม่มีในวันศุกค่ะ" (an online booking for Fri 11 Dec, Pregnancy Massage 60 with Money, requested by the customer). They had typed "Pregnancy Massage" into Nuan's Specialisms and thought that limited it.
+- Same symptom before: none. Not a fix coming undone — the link between a treatment and who can do it never existed; Specialisms (SPA-002, May 2026) was always a label.
+- Cause: online booking, reschedules and Treatwell auto-assign offered every therapist on shift for every treatment.
+- Fix: the commit that adds this entry — "Who can do this treatment" on each treatment (`treatments.therapist_ids`, empty = everyone). Enforced in the shared slot finder (online times, Treatwell/any auto-assign, customer reschedule), the pop-up's therapist list and /book; the till may still pick cover but warns (booking form, details sheet, ⚠ on the card). Specialisms now says it is a label only.
+- Check: test/regression/treatment-staff.test.js
+- Words: pregnancy, pregnant, คนท้อง, specialism, who can do, only, therapist can't do, wrong therapist, booked online, Friday
 
 ## SPA-EXTEND-SAFE-001 — extra time done by another therapist stayed behind when the booking moved
 - Shop said: none. Found by the walk-through test written after SPA-EXTEND-KEEP-001.

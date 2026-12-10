@@ -157,6 +157,16 @@ async function initSchema() {
     ALTER TABLE treatments ADD COLUMN IF NOT EXISTS online_bookable BOOLEAN NOT NULL DEFAULT TRUE;
   `);
 
+  // SPA-TREATMENT-STAFF-001 — "Who can do this treatment". Comma list of
+  // therapist ids ("2" or "2,6"); NULL = every therapist (the default, so
+  // nothing changes for a shop until it ticks someone). Online booking,
+  // customer reschedules and Treatwell auto-assign only use these
+  // therapists; the till warns. A plain TEXT column (not a join table) so the
+  // offline till gets it through the normal SELECT * treatments sync.
+  await pool.query(`
+    ALTER TABLE treatments ADD COLUMN IF NOT EXISTS therapist_ids TEXT;
+  `);
+
   // Indexes for common queries.
   await pool.query(`
     CREATE INDEX IF NOT EXISTS idx_appointments_starts_at    ON appointments (starts_at);

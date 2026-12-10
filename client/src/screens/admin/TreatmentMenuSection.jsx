@@ -8,6 +8,7 @@
 
 import React, { useEffect, useState, useCallback, useMemo } from 'react';
 import { api } from '../../api.js';
+import { parseTherapistIds, allowedNames, otherLengths, baseTreatmentName } from '../../treatmentStaff.js'; // SPA-TREATMENT-STAFF-001
 
 // online_bookable comes back as a real boolean from the cloud (Postgres) but as
 // an integer 0/1 from the till's local SQLite. `x !== false` wrongly treats 0 as
@@ -32,14 +33,17 @@ export default function TreatmentMenuSection() {
   const [showHidden, setShowHidden] = useState(false);
   const [catFilter,  setCatFilter]  = useState('all'); // 'all' | category id | '__none__' — focus one category, like the restaurant Menu
   const [collapsed,  setCollapsed]  = useState({});    // catId → bool
+  const [therapists, setTherapists] = useState([]);    // SPA-TREATMENT-STAFF-001 — for "Who can do it"
 
   const load = useCallback(async () => {
-    const [t, c] = await Promise.all([
+    const [t, c, th] = await Promise.all([
       api.get('/treatments?include_inactive=1&with_booking_count=1'),
       api.get('/treatments/categories'),
+      api.get('/therapists').catch(() => ({ therapists: [] })),
     ]);
     setTreatments(t.treatments);
     setCategories(c.categories);
+    setTherapists(th.therapists || []);
   }, []);
   useEffect(() => { load(); }, [load]);
 
@@ -85,10 +89,21 @@ export default function TreatmentMenuSection() {
       name: '', duration_minutes: 60, price: 0, description: '',
       category_id: categoryId || categories[0]?.id || null,
       online_bookable: true,
+      staffIds: [], staffLimited: false, staffAllLengths: true,
     });
+  }
+  // SPA-TREATMENT-STAFF-001 — open the editor with the treatment's "Who can
+  // do it" list unpacked into tick-boxes.
+  function openEdit(t) {
+    const ids = parseTherapistIds(t.therapist_ids);
+    setEditing({ ...t, staffIds: ids || [], staffLimited: !!ids, staffAllLengths: true, staffOrig: (ids || []).join(',') });
   }
   async function saveTreatment() {
     if (!editing.name) return alert('Name required');
+    if (editing.staffLimited && !editing.staffIds.length) {
+      return alert('Tick at least one therapist, or choose "Every therapist".');
+    }
+    const therapist_ids = editing.staffLimited ? editing.staffIds : [];
     const body = {
       name: editing.name,
       duration_minutes: Number(editing.duration_minutes),
@@ -96,9 +111,20 @@ export default function TreatmentMenuSection() {
       description: editing.description || null,
       category_id: editing.category_id || null,
       online_bookable: isOnlineBookable(editing.online_bookable),
+      therapist_ids,
     };
     if (editing.id) await api.put(`/treatments/${editing.id}`, body);
     else            await api.post('/treatments', body);
+    // Same list for the other lengths of this treatment (Highbury has
+    // "Pregnancy Massage 45/60/90/120 mins") unless the box was unticked.
+    // Only when the list was CHANGED here — a price edit on the 60 min must
+    // not overwrite a different list someone set on the 120 min.
+    const staffChanged = [...therapist_ids].sort((a, b) => a - b).join(',') !== (editing.staffOrig ?? '');
+    if (editing.staffAllLengths && staffChanged) {
+      for (const o of otherLengths(editing, treatments)) {
+        await api.put(`/treatments/${o.id}`, { therapist_ids });
+      }
+    }
     setEditing(null);
     load();
   }
@@ -284,6 +310,11 @@ export default function TreatmentMenuSection() {
                                   🚫 in-store only
                                 </span>
                               )}
+                              {parseTherapistIds(t.therapist_ids) && (
+                                <span title="Only these therapists can be booked for it online" style={{ marginLeft: 8, background: '#ede9fe', color: '#5b21b6', fontSize: 11, padding: '1px 8px', borderRadius: 10, fontWeight: 700 }}>
+                                  👤 {allowedNames(parseTherapistIds(t.therapist_ids), therapists)} only
+                                </span>
+                              )}
                             </div>
                             {t.description && (
                               <div className="muted" style={{ fontSize: 11 }}>{t.description}</div>
@@ -299,7 +330,7 @@ export default function TreatmentMenuSection() {
                             ) : <span className="muted">—</span>}
                           </td>
                           <td style={{ padding: '8px 4px', textAlign: 'right', whiteSpace: 'nowrap' }}>
-                            <button onClick={() => setEditing({ ...t })} style={{ fontSize: 12, padding: '4px 10px' }}>Edit</button>
+                            <button onClick={() => openEdit(t)} style={{ fontSize: 12, padding: '4px 10px' }}>Edit</button>
                             {' '}
                             {t.active ? (
                               <button onClick={() => hideTreatment(t)} style={{ fontSize: 12, padding: '4px 10px' }}>Hide</button>
@@ -358,6 +389,48 @@ export default function TreatmentMenuSection() {
                   </div>
                 </span>
               </label>
+              {/* SPA-TREATMENT-STAFF-001 — Who can do this treatment */}
+              <div style={{ padding: '8px 10px', border: `1px solid ${editing.staffLimited ? '#c4b5fd' : 'var(--border)'}`, background: editing.staffLimited ? '#f5f3ff' : 'transparent', borderRadius: 6 }}>
+                <strong>👤 Who can do this treatment</strong>
+                <label style={{ display: 'flex', gap: 8, alignItems: 'center', cursor: 'pointer', marginTop: 6 }}>
+                  <input type="radio" style={{ width: 'auto' }} checked={!editing.staffLimited}
+                    onChange={() => setEditing({ ...editing, staffLimited: false })} />
+                  Every therapist
+                </label>
+                <label style={{ display: 'flex', gap: 8, alignItems: 'center', cursor: 'pointer', marginTop: 4 }}>
+                  <input type="radio" style={{ width: 'auto' }} checked={!!editing.staffLimited}
+                    onChange={() => setEditing({ ...editing, staffLimited: true })} />
+                  Only these therapists:
+                </label>
+                {editing.staffLimited && (
+                  <div style={{ display: 'flex', flexWrap: 'wrap', gap: '4px 14px', margin: '6px 0 0 24px' }}>
+                    {therapists.length === 0 && <span className="muted" style={{ fontSize: 12 }}>No therapists yet — add them under Therapists.</span>}
+                    {therapists.map((th) => (
+                      <label key={th.id} style={{ display: 'flex', gap: 6, alignItems: 'center', cursor: 'pointer', fontSize: 13 }}>
+                        <input type="checkbox" style={{ width: 'auto', accentColor: '#7c3aed' }}
+                          checked={editing.staffIds.includes(th.id)}
+                          onChange={(e) => setEditing({
+                            ...editing,
+                            staffIds: e.target.checked
+                              ? [...editing.staffIds, th.id]
+                              : editing.staffIds.filter((x) => x !== th.id),
+                          })} />
+                        {th.name}
+                      </label>
+                    ))}
+                  </div>
+                )}
+                <div className="muted" style={{ fontSize: 11, marginTop: 6 }}>
+                  Online, customers can only book this with the therapists ticked, on days they work. At the till you can still pick someone else, with a warning.
+                </div>
+                {otherLengths(editing, treatments).length > 0 && (
+                  <label style={{ display: 'flex', gap: 8, alignItems: 'center', cursor: 'pointer', marginTop: 6, fontSize: 13 }}>
+                    <input type="checkbox" style={{ width: 'auto' }} checked={!!editing.staffAllLengths}
+                      onChange={(e) => setEditing({ ...editing, staffAllLengths: e.target.checked })} />
+                    Same for all {otherLengths(editing, treatments).length + 1} lengths of “{baseTreatmentName(editing)}”
+                  </label>
+                )}
+              </div>
               <div className="row" style={{ justifyContent: 'flex-end' }}>
                 <button onClick={() => setEditing(null)}>Cancel</button>
                 <button className="primary" onClick={saveTreatment}>Save</button>

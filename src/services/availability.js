@@ -84,17 +84,46 @@ function resolveTherapistWindow(therapistId, dateStr, dayOfWeek, weeklyRota, ove
   return { start: Math.min(...starts), end: Math.max(...ends) };
 }
 
+// SPA-TREATMENT-STAFF-001 — "Who can do this treatment" (Highbury, 10 Dec
+// 2026: a customer booked Pregnancy Massage online with a therapist who
+// doesn't do it, on a day the only one who does was off). treatments.
+// therapist_ids is a comma list ("2" / "2,6"); NULL, '' or junk = every
+// therapist may do it. Returns an array of ids, or null for "everyone".
+function parseTherapistIds(v) {
+  if (v == null) return null;
+  const ids = String(v).split(',')
+    .map((x) => Number(String(x).trim()))
+    .filter((n) => Number.isInteger(n) && n > 0);
+  return ids.length ? [...new Set(ids)] : null;
+}
+
+// The allow-list for one treatment (null = everyone). Unknown treatment → null.
+async function treatmentTherapistIds(treatment_id) {
+  if (!treatment_id) return null;
+  const { rows } = await pool.query('SELECT therapist_ids FROM treatments WHERE id = $1', [treatment_id]);
+  return rows[0] ? parseTherapistIds(rows[0].therapist_ids) : null;
+}
+
+function therapistCanDo(allowed, therapist_id) {
+  return !allowed || allowed.includes(Number(therapist_id));
+}
+
 // exclude_appointment_id (SPA-TREATWELL-RESCHED-ROTA-001): when re-validating
 // a RESCHEDULE, the booking's own old slot must not count as "busy" — without
 // this, moving a booking 30 min within the same day sees its own footprint
 // and wrongly reports its therapist as taken.
-async function computeAvailability({ treatment_id, date, therapist_id, exclude_appointment_id }) {
+// staff_override (SPA-TREATMENT-STAFF-001): the till may NAME a therapist who
+// isn't on the treatment's list (cover when the trained one is off sick) — the
+// booking form warns instead. Only honoured together with a therapist_id;
+// online booking, reschedules and every auto-assign never pass it.
+async function computeAvailability({ treatment_id, date, therapist_id, exclude_appointment_id, staff_override = false }) {
   const tr = await pool.query(
-    'SELECT id, duration_minutes FROM treatments WHERE id = $1 AND active = TRUE',
+    'SELECT id, duration_minutes, therapist_ids FROM treatments WHERE id = $1 AND active = TRUE',
     [treatment_id],
   );
   if (!tr.rows[0]) throw new Error('treatment not found');
   const duration = tr.rows[0].duration_minutes;
+  const allowed = parseTherapistIds(tr.rows[0].therapist_ids);
 
   const settingsRes = await pool.query(
     `SELECT key, value FROM settings
@@ -117,7 +146,11 @@ async function computeAvailability({ treatment_id, date, therapist_id, exclude_a
   const therapistsRes = therapist_id
     ? await pool.query(`SELECT id FROM therapists WHERE id = $1 AND active = TRUE AND role = 'therapist'`, [therapist_id])
     : await pool.query(`SELECT id FROM therapists WHERE active = TRUE AND role = 'therapist'`);
-  const allTherapists = therapistsRes.rows.map((r) => r.id);
+  let allTherapists = therapistsRes.rows.map((r) => r.id);
+  // SPA-TREATMENT-STAFF-001 — only therapists who do this treatment.
+  if (allowed && !(therapist_id && staff_override)) {
+    allTherapists = allTherapists.filter((id) => allowed.includes(Number(id)));
+  }
   if (!allTherapists.length) return [];
 
   // Rooms are OPTIONAL. A therapist-led spa (e.g. Highbury) may run no rooms at
@@ -276,6 +309,9 @@ function londonDateString(d) {
 
 module.exports = {
   computeAvailability,
+  parseTherapistIds,
+  treatmentTherapistIds,
+  therapistCanDo,
   getTherapistWorkingWindow,
   isTherapistWorking,
   buildAt,
