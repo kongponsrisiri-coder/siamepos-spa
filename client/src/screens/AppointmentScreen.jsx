@@ -9,6 +9,7 @@ import BlockTimeModal from '../components/BlockTimeModal.jsx';
 import ExtendModal from '../components/ExtendModal.jsx'; // SPA-EXTEND-001
 import MarketplacePayBadge from '../components/MarketplacePayBadge.jsx'; // SPA-TREATWELL-PREPAID-001
 import { allowedFor, canDo, allowedNames } from '../treatmentStaff.js'; // SPA-TREATMENT-STAFF-001
+import { apptStyle, styleFor, pmColor, setTimetableColors } from '../timetableColors.js'; // SPA-COLOR-EXTERNAL-001
 
 // SPA-TREATMENT-STAFF-001 — a booking whose therapist isn't on the
 // treatment's "Who can do it" list (booked before the shop set it, or the
@@ -66,19 +67,9 @@ function getWorkHours(therapistId, dateStr, weeklyRota, overrides) {
   return null;
 }
 
-const PAYMENT_COLOR = {
-  cash:      '#c2410c',   // brick orange (deepened — separates from Treatwell-deposit amber)
-  card:      '#db2777',   // pink
-  bank_transfer: '#4d7c0f', // olive — SPA-BANK-TRANSFER-001 (the one hue still clear of the rest)
-  voucher:   '#7c3aed',   // violet  (was green — collided with Treatwell/Online)
-  treatwell: '#0891b2',   // cyan    — Treatwell's single signature colour
-  fresha:    '#0d9488',   // teal    — Fresha, Treatwell's marketplace sibling
-  split:     '#c026d3',   // magenta
-  other:     '#6b7280',
-};
-function pmColor(method) { return PAYMENT_COLOR[method] || PAYMENT_COLOR.other; }
 function pmLabel(method) {
   if (method === 'bank_transfer') return 'Bank transfer';
+  if (method === 'external') return 'External';
   return method ? method.charAt(0).toUpperCase() + method.slice(1) : '';
 }
 
@@ -94,84 +85,8 @@ const DAY_END    = 22;
 const NUM_HOURS  = DAY_END - DAY_START;
 const HEADER_H   = 52;
 
-// SPA-SOURCE-COLOR — colour the appointment block by where the booking
-// came from, NOT by status. Spa wanted "phone / online / Treatwell" at a
-// glance. Treatwell split into full-prepay vs partial since that drives
-// whether the till collects anything.
-//
-//   walkin/staff = in-person or staff-created (phone bookings live here
-//                  currently — no separate 'phone' source in the schema)
-//   online        = website widget
-//   treatwell·full    = customer prepaid in full to Treatwell
-//   treatwell·partial = customer paid a deposit; balance due at till
-// Colour the appointment block by its **booking source** while it's
-// still scheduled. Once it COMPLETES, switch to the payment-method
-// colour so the receptionist can see at a glance how each customer
-// settled the bill.
-// One distinct hue per entry, and Treatwell = a single CYAN identity wherever
-// it appears (block + paid-by), so it can't be mistaken for Online (green) or
-// Voucher. Hue map (kept deliberately far apart):
-//   phone=blue · walk-in/staff=slate · online=green · treatwell=cyan ·
-//   treatwell deposit=amber · cash=orange · card=pink · voucher=violet ·
-//   split=magenta.
-const SOURCE_STYLE = {
-  phone:            { bg: '#dbeafe', border: '#2563eb', text: '#1e3a8a' },  // blue — phone
-  walkin:           { bg: '#f1f5f9', border: '#64748b', text: '#334155' },  // slate — in-store
-  staff:            { bg: '#f1f5f9', border: '#64748b', text: '#334155' },  // slate — staff-created
-  online:           { bg: '#dcfce7', border: '#16a34a', text: '#14532d' },  // green — website widget
-  treatwell_full:   { bg: '#cffafe', border: '#0891b2', text: '#155e75' },  // cyan — Treatwell prepaid (signature)
-  treatwell_partial:{ bg: '#fef3c7', border: '#f59e0b', text: '#92400e' },  // amber — Treatwell deposit (balance owed)
-  fresha:           { bg: '#ccfbf1', border: '#0d9488', text: '#115e59' },  // teal — Fresha (marketplace sibling of cyan)
-  block:            { bg: '#d1d5db', border: '#4b5563', text: '#1f2937' },  // dark grey — time block ("dead" slot)
-  cancelled:        { bg: '#f3f4f6', border: '#9ca3af', text: '#9ca3af' },  // grey — used by apptStyle, not in legend
-  no_show:          { bg: '#fee2e2', border: '#ef4444', text: '#991b1b' },  // red  — used by apptStyle, not in legend
-};
-const PAYMENT_STYLE = {
-  cash:      { bg: '#ffedd5', border: '#c2410c', text: '#7c2d12' },  // brick orange — distinct from amber deposit
-  card:      { bg: '#fce7f3', border: '#db2777', text: '#9d174d' },  // pink
-  bank_transfer: { bg: '#ecfccb', border: '#4d7c0f', text: '#365314' },  // olive — SPA-BANK-TRANSFER-001
-  voucher:   { bg: '#ede9fe', border: '#7c3aed', text: '#5b21b6' },  // violet — moved off green
-  treatwell: { bg: '#cffafe', border: '#0891b2', text: '#155e75' },  // cyan — matches the Treatwell block
-  fresha:    { bg: '#ccfbf1', border: '#0d9488', text: '#115e59' },  // teal — matches the Fresha block
-  split:     { bg: '#fae8ff', border: '#c026d3', text: '#86198f' },  // magenta
-};
-// SPA-COLOR-CODES — the timetable's default colours above are the fallback; a
-// spa can override any category's colour in Admin → Colour Codes. Overrides are
-// stored in settings.timetable_colors as { category: '#hex' } and loaded into
-// CUSTOM_COLORS below. When a category is customised we derive the block style
-// (light tint bg + coloured border/text) from the single chosen colour.
-const DEFAULT_STYLE = { ...SOURCE_STYLE, ...PAYMENT_STYLE };
-let CUSTOM_COLORS = {};                 // { category: '#hex' } — set by loadTimetableColors
-export function setTimetableColors(map) { CUSTOM_COLORS = map || {}; }
-
-function hexToRgba(hex, a) {
-  const h = String(hex || '').replace('#', '');
-  const full = h.length === 3 ? h.split('').map((c) => c + c).join('') : h;
-  const n = parseInt(full, 16);
-  if (!Number.isFinite(n)) return `rgba(100,116,139,${a})`;
-  return `rgba(${(n >> 16) & 255},${(n >> 8) & 255},${n & 255},${a})`;
-}
-function styleFromColor(hex) { return { bg: hexToRgba(hex, 0.15), border: hex, text: hex }; }
-
-// The colour CATEGORY for an appointment (shared with the legend + config table).
-function apptCategory(a) {
-  if (a.source === 'block')     return 'block';   // a block never changes colour — even if someone marks it cancelled/paid
-  if (a.status === 'cancelled') return 'cancelled';
-  if (a.status === 'no_show')   return 'no_show';
-  if (a.status === 'completed' && a.payment_method) {
-    return PAYMENT_STYLE[a.payment_method] ? a.payment_method : 'split';
-  }
-  if (a.source === 'treatwell') return a.treatwell_payment_type === 'full' ? 'treatwell_full' : 'treatwell_partial';
-  if (a.source === 'fresha')  return 'fresha';
-  if (a.source === 'phone')  return 'phone';
-  if (a.source === 'online') return 'online';
-  return 'walkin';
-}
-function apptStyle(a) {
-  const cat = apptCategory(a);
-  if (CUSTOM_COLORS[cat]) return styleFromColor(CUSTOM_COLORS[cat]);
-  return DEFAULT_STYLE[cat] || SOURCE_STYLE.walkin;
-}
+// SPA-SOURCE-COLOR / SPA-COLOR-CODES — block, legend and badge colours live in
+// ../timetableColors.js (one list shared with Admin → Colour Codes).
 const COL_COLORS = ['var(--navy)','#1A2F6B','#071028','#0f2456','#162e5c','#0e2260'];
 
 function toLocalMins(iso) { const d = new Date(iso); return d.getHours() * 60 + d.getMinutes(); }
@@ -1336,15 +1251,15 @@ function TimelineView({ appointments, therapistColumns, workingTherapists, selec
         <div style={{ padding: '8px 12px', background: '#fafafa', borderTop: '1px solid var(--border)', display: 'flex', gap: 12, flexWrap: 'wrap', alignItems: 'center', flexShrink: 0 }}>
           <span style={{ fontSize: 11, color: 'var(--muted)', fontWeight: 700, textTransform: 'uppercase', letterSpacing: 0.5 }}>Source</span>
           {[
-            { palette: SOURCE_STYLE, key: 'phone',             label: '📞 Phone' },
-            { palette: SOURCE_STYLE, key: 'walkin',            label: '🚶 Walk-in' },
-            { palette: SOURCE_STYLE, key: 'online',            label: '🪷 Online' },
-            { palette: SOURCE_STYLE, key: 'treatwell_full',    label: '🌐 Treatwell · prepaid' },
-            { palette: SOURCE_STYLE, key: 'treatwell_partial', label: '🌐 Treatwell · deposit' },
-            { palette: SOURCE_STYLE, key: 'fresha',            label: '💜 Fresha' },
-            { palette: SOURCE_STYLE, key: 'block',             label: '🚫 Blocked' },
-          ].map(({ palette, key, label }) => {
-            const s = palette[key];
+            { key: 'phone',             label: '📞 Phone' },
+            { key: 'walkin',            label: '🚶 Walk-in' },
+            { key: 'online',            label: '🪷 Online' },
+            { key: 'treatwell_full',    label: '🌐 Treatwell · prepaid' },
+            { key: 'treatwell_partial', label: '🌐 Treatwell · deposit' },
+            { key: 'fresha',            label: '💜 Fresha' },
+            { key: 'block',             label: '🚫 Blocked' },
+          ].map(({ key, label }) => {
+            const s = styleFor(key); // the spa's own colour if it set one
             return (
               <span key={key} style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
                 <span style={{ width: 10, height: 10, borderRadius: 3, background: s.bg, border: `2px solid ${s.border}`, display: 'inline-block' }} />
@@ -1361,9 +1276,10 @@ function TimelineView({ appointments, therapistColumns, workingTherapists, selec
             { key: 'voucher',   label: '🎁 Voucher' },
             { key: 'treatwell', label: '🌐 Treatwell' },
             { key: 'fresha',    label: '💜 Fresha' },
+            { key: 'external',  label: '🧾 External' },
             { key: 'split',     label: '⇄ Split' },
           ].map(({ key, label }) => {
-            const s = PAYMENT_STYLE[key];
+            const s = styleFor(key);
             return (
               <span key={key} style={{ fontSize: 12, display: 'flex', alignItems: 'center', gap: 5 }}>
                 <span style={{ width: 10, height: 10, borderRadius: 3, background: s.bg, border: `2px solid ${s.border}`, display: 'inline-block' }} />

@@ -40,6 +40,14 @@ finds it).
 
 ---
 
+## SPA-COLOR-EXTERNAL-001 — Colour Codes had no row for "external" (Already paid); those bookings showed in the Split colour
+- Shop said: Highbury, 12 Dec 2026: "จะเปลี่ยนสี colour code ร้านนวด ไม่มีหมวด external ให้แก้ค่ะ น่าจะไปพ่วงกับ split ค่ะ" then "เพิ่ม หมวด external ให้แก้สีได้ ด้วยค่ะ".
+- Same symptom before: none.
+- Cause: the timetable and Admin → Colour Codes each kept their own colour list. Neither had 'external', so a bill closed as Already paid fell back to Split magenta and couldn't be changed. Treatwell-paid had no row either, and the legend and the paid-by badge ignored the shop's own colours.
+- Fix: the commit that adds this entry. One list in client/src/timetableColors.js is now used by the timetable block, legend, badge and Colour Codes. New "Paid — external (already paid)" colour (mustard) and a "Paid — Treatwell" row. Saved colours show at once.
+- Check: test/regression/colour-codes.test.js
+- Words: colour, color, colour code, สี, external, already paid, split, legend, timetable colour, หมวด
+
 ## SPA-VOUCHER-SPLIT-002 — month report put a cash + card package sale on its own "Split" card, so Cash was £60 short
 - Shop said: Highbury, 10 Dec 2026, on the November report: "แต่ถ้าเข้าไปใน bills บวกมือ cash = £390" (report Cash £772). £772 was right (£390 cash bills + £292 cash part of 6 split bills + £90 voucher sold for cash), but a session package paid £60 cash + £112.50 card showed as "Split £172.50" instead of in Cash and Card.
 - Same symptom before: SPA-VOUCHER-SPLIT-001 (ce15f8b) fixed this for the daily Trading and Z report only. Sept 2026 cash question (£1,276) had the same "cash = bills + split parts + vouchers" answer.
