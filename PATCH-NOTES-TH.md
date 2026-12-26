@@ -5,6 +5,28 @@
 
 ---
 
+## อัปเดต — 26 ธันวาคม 2026 — บัตรส่วนลด/บัตรฟรี (ยอด £0) กดใช้ที่หน้าเช็คเอาต์ได้แล้ว
+
+* บัตรกำนัลแบบ **Comp (free)** ที่ร้านออกให้ลูกค้าโดยไม่มียอดเงิน (£0) เช่น บัตรลด 50% หรือบัตรนวดฟรี เดิมกด Redeem ไม่ได้ เพราะปุ่มขึ้น "Redeem £0.00" เป็นสีเทา
+* ตอนนี้เมื่อใส่รหัสบัตรแบบนี้ จะมีปุ่ม **Mark voucher as used** ให้กด
+* วิธีใช้: (1) ใส่ส่วนลดในช่อง **Discount** ก่อน เช่น 50% ของราคา (2) กด Voucher ใส่รหัส กด Check (3) กด **Mark voucher as used** (4) เก็บเงินส่วนที่เหลือด้วย Cash / Card ตามปกติ
+* ถ้าลดจนบิลเหลือ £0 (นวดฟรี) ปุ่มจะปิดบิลให้เลย
+* บัตรที่กดใช้แล้วจะขึ้นสถานะ **used** ใช้ซ้ำไม่ได้ และชื่อรหัสบัตรจะอยู่ในบรรทัดส่วนลดของบิล
+
+**สิ่งที่ร้านต้องทำ:** ไม่ต้องทำอะไร
+
+### English
+
+* A **Comp (free)** voucher the shop gives away with no money on it (£0), e.g. a 50%-off or free-massage voucher, could not be redeemed: the button showed "Redeem £0.00" greyed out.
+* Entering such a code now shows a **Mark voucher as used** button.
+* How: (1) type the discount in the **Discount** box first, (2) Voucher → enter the code → Check, (3) press **Mark voucher as used**, (4) take what is left by Cash / Card as usual.
+* If the discount takes the bill to £0 (a free treatment), the button closes the bill.
+* A used voucher shows **used** and cannot be used twice; its code is written on the bill's discount line.
+
+**What you need to do:** nothing.
+
+---
+
 ## อัปเดต — 4 ธันวาคม 2026 — ต่อเวลาแล้วเปลี่ยนทรีตเมนต์ เวลาที่ต่อไม่หายอีก
 
 * ถ้ากด **ต่อเวลา** (เช่น +15 นาที) แล้วมาเปลี่ยนทรีตเมนต์ของการจองนั้นทีหลัง ระบบเคยตั้งเวลาจบกลับไปเท่าความยาวในเมนู เวลาที่ต่อจึงหายไป และรายงาน **ชั่วโมงทำงานของหมอ** ก็ขาดไปด้วย (Kimmy 4 ธ.ค. ต่อ 15 นาที แต่รายงานนับแค่ 1 ชม.)

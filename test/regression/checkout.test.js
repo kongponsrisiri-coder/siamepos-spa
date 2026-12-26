@@ -201,6 +201,42 @@ const { pool, ok } = h;
   const zz = await api.j(`/api/reports/z-report?date=${today}`);
   ok('Z report has no "Split" line either', !(zz.b?.payment_breakdown?.money_taken || []).some((x) => x.payment_method === 'split'), zz.b?.payment_breakdown);
 
+  // SPA-VOUCHER-ZERO-VALUE-001 — Highbury, 26 Dec 2026: "Redeem 0 ไม่ได้อ่ะค่ะ
+  // เป็น v ที่ให้ ลด ฟรี". The shop made a Comp voucher at £0 for a 50%-off
+  // promotion; the till could never redeem it (button greyed at £0.00).
+  console.log('£0 free / discount voucher can be marked used (SPA-VOUCHER-ZERO-VALUE-001):');
+  r = await api.j('/api/vouchers', { method: 'POST', body: { value: 0, purchased_for: 'A customer', payment_method: 'comp' } });
+  ok('make a £0 Comp (free / discount) voucher', (r.s === 200 || r.s === 201) && r.b?.voucher?.status === 'active', r.b);
+  const zv = r.b?.voucher;
+  const zb = await bill();
+  r = await api.j(`/api/bills/${zb.id}/discount`, { method: 'PUT', body: { discount: 35, reason: '50% promo' } });
+  ok('staff type the 50% discount (£70 → £35)', r.s === 200 && Number(r.b?.bill?.total) === 35, r.b);
+  r = await api.j(`/api/vouchers/${zv.id}/redeem`, { method: 'POST', body: { amount: 0, bill_id: zb.id } });
+  ok('redeem £0 = mark the voucher used', r.s === 200 && Number(r.b?.amount_used) === 0, r.b);
+  let zrow = (await pool.query('SELECT status, remaining_value FROM vouchers WHERE id = $1', [zv.id])).rows[0];
+  ok('the voucher now reads "used"', zrow?.status === 'used', zrow);
+  r = await api.j(`/api/bills/${zb.id}/pay`, { method: 'POST', body: { method: 'voucher' } });
+  ok('it cannot close the bill while £35 is still owed', r.s >= 400 && r.s < 500, r.b);
+  r = await api.j(`/api/bills/${zb.id}/pay`, { method: 'POST', body: { method: 'cash' } });
+  ok('the £35 left is paid by cash', r.s === 200 && Number(r.b?.bill?.total) === 35, r.b);
+  r = await api.j(`/api/vouchers/${zv.id}/redeem`, { method: 'POST', body: { amount: 0, bill_id: (await bill()).id } });
+  ok('a used discount voucher cannot be used a second time', r.s === 400, r.b);
+  // Discounted all the way to £0 (a free treatment): the voucher closes the bill.
+  r = await api.j('/api/vouchers', { method: 'POST', body: { value: 0, purchased_for: 'A customer', payment_method: 'comp' } });
+  const zf = r.b?.voucher;
+  const zfb = await bill();
+  await api.j(`/api/bills/${zfb.id}/discount`, { method: 'PUT', body: { discount: 70, reason: 'Free treatment' } });
+  r = await api.j(`/api/vouchers/${zf.id}/redeem`, { method: 'POST', body: { amount: 0, bill_id: zfb.id } });
+  ok('free treatment: £0 voucher marked used on a £0 bill', r.s === 200, r.b);
+  r = await api.j(`/api/bills/${zfb.id}/pay`, { method: 'POST', body: { method: 'voucher' } });
+  ok('free treatment: bill closes as voucher, £0 taken', r.s === 200 && Number(r.b?.bill?.total) === 0, r.b);
+  // A voucher that still holds money must never be "redeemed" for £0.
+  r = await api.j('/api/vouchers', { method: 'POST', body: { value: 40, purchased_for: 'Friend', payment_method: 'cash' } });
+  const zm = r.b?.voucher;
+  r = await api.j(`/api/vouchers/${zm.id}/redeem`, { method: 'POST', body: { amount: 0, bill_id: (await bill()).id } });
+  zrow = (await pool.query('SELECT status, remaining_value FROM vouchers WHERE id = $1', [zm.id])).rows[0];
+  ok('a £40 voucher refuses a £0 redeem and keeps its £40', r.s === 400 && zrow?.status === 'active' && Number(zrow?.remaining_value) === 40, { r: r.b, zrow });
+
   api.close();
   h.done();
 })().catch((e) => { console.log('CRASH', e); process.exit(1); });

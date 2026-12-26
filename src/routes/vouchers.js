@@ -665,7 +665,14 @@ router.post('/:id/redeem', async (req, res) => {
 
     // ── Monetary voucher path (existing) ─────────────────────────────
     const amtNum = Number(amount);
-    if (!amtNum || amtNum <= 0) {
+    // SPA-VOUCHER-ZERO-VALUE-001 — a voucher with no £ on it (a Comp "free /
+    // discount" voucher the shop made at £0, e.g. for a 50%-off promotion) has
+    // nothing to deduct, so "redeem" means MARK IT USED against this bill. The
+    // till sends amount 0 for that. Highbury 26 Dec 2026: "Redeem 0 ไม่ได้".
+    // Amount 0 on a voucher that still holds money stays refused.
+    const markUsedOnly = amount !== undefined && amount !== null && amount !== ''
+      && amtNum === 0 && Number(v.remaining_value) <= 0;
+    if (!markUsedOnly && (!amtNum || amtNum <= 0)) {
       await client.query('ROLLBACK');
       return res.status(400).json({ error: 'amount required' });
     }

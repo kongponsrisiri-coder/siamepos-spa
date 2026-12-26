@@ -40,6 +40,14 @@ finds it).
 
 ---
 
+## SPA-VOUCHER-ZERO-VALUE-001 — a £0 "free / discount" voucher could not be redeemed at checkout (button greyed at "Redeem £0.00")
+- Shop said: Highbury, 26 Dec 2026: "Redeem 0 ไม่ได้อ่ะค่ะ เป็น v ที่ให้ ลด ฟรี" — a voucher the shop gave away for a discount; staff had typed the 50% discount (£69 → £34.50) and wanted to use up the voucher.
+- Same symptom before: none. (SPA-VOUCHER-ZERO-BILL-001, 18 Nov, was the opposite: a £ voucher against a £0 bill.)
+- Cause: SPA-COMP-VOUCHER-001 lets a Comp voucher be made at £0, but checkout only knew how to take pounds off a voucher: £0 available → amount 0 → button disabled, and the server refused amount 0. The voucher stayed "active" for ever.
+- Fix: the commit that adds this entry. A voucher with £0 on it shows "free / discount voucher" and a "Mark voucher as used" button: it records a £0 redemption on the bill, sets the voucher to used, and names the voucher on the discount line. Money still owed is taken by cash/card (the voucher cannot close it); a bill discounted to £0 closes as voucher. A voucher that still holds money still refuses a £0 redeem.
+- Check: test/regression/checkout.test.js
+- Words: voucher, redeem, redeem 0, £0, free voucher, discount voucher, comp, ลด, ฟรี, บัตรส่วนลด, greyed out, can't redeem
+
 ## SPA-COLOR-EXTERNAL-001 — Colour Codes had no row for "external" (Already paid); those bookings showed in the Split colour
 - Shop said: Highbury, 12 Dec 2026: "จะเปลี่ยนสี colour code ร้านนวด ไม่มีหมวด external ให้แก้ค่ะ น่าจะไปพ่วงกับ split ค่ะ" then "เพิ่ม หมวด external ให้แก้สีได้ ด้วยค่ะ".
 - Same symptom before: none.

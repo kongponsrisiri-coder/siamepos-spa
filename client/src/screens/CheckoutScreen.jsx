@@ -323,6 +323,34 @@ export default function CheckoutScreen() {
       const amountToUse = customAmount !== undefined
         ? +Math.min(cap, Math.max(0, Number(customAmount))).toFixed(2)
         : cap;
+      // SPA-VOUCHER-ZERO-VALUE-001 — a voucher with no £ on it (a Comp "free /
+      // discount" voucher made at £0). Nothing to deduct: mark it used against
+      // this bill. The discount itself is whatever staff typed in Discount.
+      if (Number(v.remaining_value) <= 0) {
+        await api.post(`/vouchers/${v.id}/redeem`, {
+          amount: 0,
+          bill_id: bill.id,
+          notes: `Checkout for appointment #${appointmentId} — discount voucher marked used`,
+        });
+        if (balance <= 0) {
+          // Discounted to £0 (a free treatment) — the voucher closes the bill.
+          await api.post(`/bills/${bill.id}/pay`, { method: 'voucher' });
+          navigate('/', { replace: true });
+          return;
+        }
+        // Money still to take: name the voucher on the discount line and
+        // leave the bill open for Cash / Card.
+        const tag = `Voucher ${v.code} used`;
+        const newReason = String(bill.discount_reason || '').includes(tag)
+          ? bill.discount_reason
+          : [bill.discount_reason, tag].filter(Boolean).join(' + ');
+        const r = await api.put(`/bills/${bill.id}/discount`, { discount: Number(bill.discount || 0), reason: newReason });
+        setBill(r.bill);
+        setShowVoucher(false);
+        setVoucherCode(''); setVoucherLookup(null);
+        setBusy(false);
+        return;
+      }
       if (amountToUse <= 0) { setError('Enter a positive amount'); setBusy(false); return; }
 
       await api.post(`/vouchers/${v.id}/redeem`, {
@@ -994,6 +1022,8 @@ export default function CheckoutScreen() {
                       <MonetaryVoucherPanel
                         v={v}
                         total={total}
+                        balance={balance}
+                        discount={Number(bill.discount || 0)}
                         treatmentName={appt.treatment_name}
                         busy={busy}
                         onRedeem={(amt) => payWithVoucher(amt)}
@@ -1252,7 +1282,7 @@ function LegacyVoucherPanel({ total, busy, amount, setAmount, onCancel, onConfir
 // total). Operator can drop the amount lower to save the balance for
 // next time — then the bill stays open and the receptionist picks
 // another method (cash/card/split) for the rest.
-function MonetaryVoucherPanel({ v, total, busy, onRedeem, treatmentName }) {
+function MonetaryVoucherPanel({ v, total, balance, discount, busy, onRedeem, treatmentName }) {
   const remaining = Number(v.remaining_value || 0);
   const cap = +Math.min(remaining, total).toFixed(2);
   const [amount, setAmount] = useState(cap);
@@ -1260,6 +1290,44 @@ function MonetaryVoucherPanel({ v, total, busy, onRedeem, treatmentName }) {
   const safe = Math.max(0, Math.min(cap, Number(amount) || 0));
   const willClose = Math.abs(safe - total) < 0.01;
   const remainderAfter = +(total - safe).toFixed(2);
+
+  // SPA-VOUCHER-ZERO-VALUE-001 — a voucher with £0 on it (a Comp "free /
+  // discount" voucher) has no money to redeem. Highbury 26 Dec 2026: the
+  // panel offered "Redeem £0.00" on a greyed-out button ("Redeem 0 ไม่ได้").
+  // The discount is typed in the Discount box; this only marks the voucher
+  // used so it can't be handed over twice.
+  if (remaining <= 0) {
+    const due = Number(balance != null ? balance : total);
+    const hasDiscount = Number(discount || 0) > 0;
+    return (
+      <div className="col" style={{ gap: 8, marginTop: 8 }}>
+        <div style={{ fontSize: 13, lineHeight: 1.5, background: '#f0fdf4', border: '1px solid #16a34a',
+          borderRadius: 8, padding: '10px 12px', color: '#14532d' }}>
+          <strong>🎁 This is a free / discount voucher — it has no £ value to take off.</strong><br />
+          {hasDiscount
+            ? <>The discount on this bill is <strong>−£{Number(discount).toFixed(2)}</strong>. Press the button to mark the voucher as used{due > 0 ? <>, then take <strong>£{due.toFixed(2)}</strong> by Cash / Card</> : ''}.</>
+            : <><strong>First type the discount</strong> in the Discount box above (e.g. 50% of the price), then press the button to mark the voucher as used.</>}
+          <div style={{ marginTop: 4 }}>
+            {hasDiscount
+              ? `บัตรนี้เป็นบัตรส่วนลด/ฟรี ไม่มียอดเงิน — กดปุ่มด้านล่างเพื่อบันทึกว่าใช้บัตรแล้ว${due > 0 ? ` แล้วเก็บเงินที่เหลือ £${due.toFixed(2)}` : ''}`
+              : 'บัตรนี้เป็นบัตรส่วนลด/ฟรี ไม่มียอดเงิน — ใส่ส่วนลดในช่อง Discount ด้านบนก่อน แล้วค่อยกดปุ่มด้านล่าง'}
+          </div>
+        </div>
+        <button
+          className="gold"
+          onClick={() => onRedeem(0)}
+          disabled={busy || (!hasDiscount && due > 0)}
+          style={{ width: '100%', padding: 14 }}
+        >
+          {busy
+            ? 'Processing…'
+            : due > 0
+              ? `Mark voucher as used — £${due.toFixed(2)} still to pay`
+              : 'Mark voucher as used & close bill (£0.00)'}
+        </button>
+      </div>
+    );
+  }
 
   // SPA-VOUCHER-ZERO-BILL-001 — a £ voucher can only pay what the bill costs.
   // Highbury 18 Nov: a booking on the shop's £0 "session 60 mins" treatment
