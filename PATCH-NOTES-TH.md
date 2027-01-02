@@ -5,6 +5,26 @@
 
 ---
 
+## อัปเดต — 2 มกราคม 2027 — ลูกค้าจองผ่านแชทหน้าเว็บและจ่ายมัดจำแล้ว การจองเข้าระบบแน่นอน
+
+* เดิม: ลูกค้าจองผ่านแชทหน้าเว็บ จ่ายมัดจำเรียบร้อย แต่การจองไม่ขึ้นในตาราง เพราะระบบรอสัญญาณแจ้งจาก Stripe อย่างเดียว ถ้าสัญญาณไม่มา ระบบจะปล่อยคิวที่กันไว้หลัง 30 นาที ทั้งที่ลูกค้าจ่ายแล้ว
+* ตอนนี้ระบบ **ถาม Stripe เองโดยตรง** ว่าจ่ายแล้วหรือยัง: ทันทีที่ลูกค้าเห็นหน้า "Payment received" และตรวจซ้ำทุก 1 นาที
+* ก่อนจะปล่อยคิวที่กันไว้ ระบบจะเช็กกับ Stripe ก่อนทุกครั้ง ถ้าจ่ายแล้วจะยืนยันการจองให้ ไม่ยกเลิก
+* เมื่อยืนยันแล้ว การจองขึ้นในตาราง ร้านได้รับแจ้งเตือน และลูกค้าได้อีเมล/SMS ยืนยันตามปกติ
+
+**สิ่งที่ร้านต้องทำ:** ไม่ต้องทำอะไร (ถ้ามีลูกค้าที่จ่ายมัดจำผ่านแชทก่อนการอัปเดตนี้แล้วไม่มีการจองในระบบ ให้ลงจองให้ลูกค้าที่หน้าร้านและแจ้งเรา)
+
+### English
+
+* Before: a customer booked in the website chat and paid the deposit, but the booking did not appear on the timetable. The system only waited for a signal from Stripe; when it did not come, the held slot was released after 30 minutes even though the customer had paid.
+* Now the system **asks Stripe directly** whether the deposit was paid: as soon as the customer sees "Payment received", and again every minute.
+* Before releasing any held slot it checks with Stripe first. A paid hold is confirmed, never cancelled.
+* Once confirmed, the booking is on the timetable, the shop gets its alert, and the customer gets the usual email/SMS.
+
+**What you need to do:** nothing. (If a customer paid a chat deposit before this update and has no booking, book them in at the till and tell us.)
+
+---
+
 ## อัปเดต — 26 ธันวาคม 2026 — บัตรส่วนลด/บัตรฟรี (ยอด £0) กดใช้ที่หน้าเช็คเอาต์ได้แล้ว
 
 * บัตรกำนัลแบบ **Comp (free)** ที่ร้านออกให้ลูกค้าโดยไม่มียอดเงิน (£0) เช่น บัตรลด 50% หรือบัตรนวดฟรี เดิมกด Redeem ไม่ได้ เพราะปุ่มขึ้น "Redeem £0.00" เป็นสีเทา

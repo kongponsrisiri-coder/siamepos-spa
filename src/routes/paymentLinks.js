@@ -164,18 +164,6 @@ router.post('/', requireRole('admin', 'manager', 'reception'), async (req, res) 
   }
 });
 
-// Mark a booking's appointment paid when its deposit link completes. Shared by
-// the webhook and the on-demand refresh below.
-async function markAppointmentPaid(appointmentId, amount, paymentIntentId) {
-  if (!appointmentId) return;
-  await pool.query(
-    `UPDATE appointments
-       SET payment_status = 'deposit_paid', deposit_amount = $2, deposit_stripe_id = $3
-     WHERE id = $1 AND status NOT IN ('cancelled','no_show')`,
-    [appointmentId, amount, paymentIntentId || null],
-  );
-}
-
 // GET /api/payment-links — 50 most recent, refreshing pending links from Stripe.
 router.get('/', requireRole('admin', 'manager', 'reception'), async (_req, res) => {
   try {
@@ -200,7 +188,8 @@ router.get('/', requireRole('admin', 'manager', 'reception'), async (_req, res) 
             link.status = next;
             if (paidAt) link.paid_at = paidAt;
             if (next === 'paid' && link.appointment_id) {
-              await markAppointmentPaid(link.appointment_id, link.amount, sess.payment_intent);
+              // SPA-CHAT-PAID-001 — also promotes a held chat booking to booked.
+              await require('../services/conciergeTools').confirmPaidSession(sess, _req.app.get('io'));
             }
           }
         } catch (e) { /* leave as pending if Stripe lookup fails */ }

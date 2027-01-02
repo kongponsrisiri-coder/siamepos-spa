@@ -269,7 +269,7 @@ async function holdSlot({ treatment_id, slot_datetime, customer, therapist_id, n
         }],
         customer_email: customer.email || undefined,
         metadata: { purpose: 'deposit', appointment_id: String(appt.id) },
-        success_url: `${publicUrl()}/pay-thanks?status=paid`,
+        success_url: `${publicUrl()}/pay-thanks?status=paid&session_id={CHECKOUT_SESSION_ID}`, // SPA-CHAT-PAID-001
         cancel_url:  `${publicUrl()}/pay-thanks?status=cancelled`,
       }, s.opts);
       await client.query(
@@ -336,29 +336,155 @@ async function getBookingStatus(bookingId) {
   return rows[0] || null;
 }
 
+// ── SPA-CHAT-PAID-001: a paid hold becomes a booking ───────────────
+// Highbury, 2 Jan 2027: a customer paid the deposit from the website chat and
+// the booking never reached the till. Confirming a hold depended ENTIRELY on
+// Stripe's webhook; that shop's webhook never arrived, so 30 minutes later the
+// sweeper cancelled a booking that had been paid for. Now the webhook is only
+// one of four ways in — the thank-you page, a once-a-minute check and the
+// sweeper itself all ask Stripe — and every one of them lands here.
+//
+// Safe to call any number of times for the same session: the appointment is
+// only touched (and the shop/customer only told) the first time.
+async function confirmPaidSession(session, io) {
+  if (!session || !session.id) return null;
+  const { rows } = await pool.query(
+    `UPDATE payment_links SET status = 'paid', paid_at = COALESCE(paid_at, now())
+      WHERE stripe_session_id = $1
+      RETURNING appointment_id, amount`,
+    [session.id],
+  );
+  const link = rows[0];
+  if (!link || !link.appointment_id) return null;
+  // A concierge HOLD (status='held') is confirmed by payment: held → booked.
+  const upd = await pool.query(
+    `UPDATE appointments
+        SET payment_status = 'deposit_paid',
+            deposit_amount = $2,
+            deposit_stripe_id = COALESCE($3, deposit_stripe_id),
+            status = CASE WHEN status = 'held' THEN 'booked' ELSE status END,
+            hold_expires_at = NULL
+      WHERE id = $1 AND status NOT IN ('cancelled','no_show')
+        AND (status = 'held' OR payment_status IS DISTINCT FROM 'deposit_paid')
+      RETURNING id, status`,
+    [link.appointment_id, link.amount, session.payment_intent || null],
+  );
+  const appt = upd.rows[0];
+  if (!appt) {
+    const cur = await pool.query('SELECT status FROM appointments WHERE id = $1', [link.appointment_id]);
+    if (cur.rows[0] && cur.rows[0].status === 'cancelled') {
+      console.error(`[concierge] PAID but booking ${link.appointment_id} is cancelled — the shop must rebook or refund`);
+    }
+    return null;
+  }
+  if (io) io.emit('appointment_confirmed', appt);
+  if (appt.status === 'booked') {
+    // Lazy require: the orchestrator requires this file.
+    require('./conciergeOrchestrator').sendBookingConfirmationAny(appt.id)
+      .catch((e) => console.error('[concierge] confirm message', e.message));
+    (async () => {
+      const { rows: r2 } = await pool.query(
+        `SELECT a.id, a.starts_at, a.source, c.name AS client_name, t.name AS treatment_name
+           FROM appointments a
+           LEFT JOIN clients c ON c.id = a.client_id
+           LEFT JOIN treatments t ON t.id = a.treatment_id
+          WHERE a.id = $1`, [appt.id]);
+      if (r2[0]) await require('./push').notifyNewBooking(r2[0]);
+    })().catch((e) => console.error('[concierge] push failed', e.message));
+  }
+  return appt;
+}
+
+// Ask Stripe about one checkout session. true = paid, false = not paid,
+// null = could not find out (Stripe down / not configured) — callers must
+// treat null as "don't know", never as "not paid".
+async function sessionPaid(s, sessionId) {
+  if (!s || !sessionId) return { paid: null, session: null };
+  try {
+    const session = await s.s.checkout.sessions.retrieve(sessionId, {}, s.opts);
+    return { paid: session.payment_status === 'paid', session };
+  } catch (err) {
+    console.error('[concierge] stripe lookup', err.message);
+    return { paid: null, session: null };
+  }
+}
+
+// The thank-you page: Stripe sends the customer back with the session id, so
+// the booking is confirmed the moment they see "Payment received". The id is
+// only ever used to ask Stripe — the page's own "status=paid" proves nothing.
+async function confirmSessionById(sessionId, io) {
+  const id = String(sessionId || '');
+  if (!/^cs_[A-Za-z0-9_]+$/.test(id)) return null;
+  const known = await pool.query('SELECT 1 FROM payment_links WHERE stripe_session_id = $1', [id]);
+  if (!known.rows[0]) return null;
+  const { paid, session } = await sessionPaid(stripeClient(), id);
+  return paid ? confirmPaidSession(session, io) : null;
+}
+
+// Every hold still waiting: has it been paid? (The once-a-minute check.)
+async function confirmPaidHolds(io) {
+  const { rows } = await pool.query(
+    `SELECT pl.stripe_session_id, pl.status
+       FROM payment_links pl
+       JOIN appointments a ON a.id = pl.appointment_id
+      WHERE a.status = 'held' AND pl.stripe_session_id IS NOT NULL
+        AND pl.status IN ('pending','paid')`,
+  );
+  const s = stripeClient();
+  let confirmed = 0;
+  for (const l of rows) {
+    try {
+      let session = { id: l.stripe_session_id };
+      if (l.status !== 'paid') {
+        const r = await sessionPaid(s, l.stripe_session_id);
+        if (!r.paid) continue;
+        session = r.session;
+      }
+      if (await confirmPaidSession(session, io)) confirmed += 1;
+    } catch (err) {
+      console.error('[concierge] confirmPaidHolds', err.message);
+    }
+  }
+  if (confirmed) console.log(`[concierge] confirmed ${confirmed} paid hold(s)`);
+  return { confirmed };
+}
+
 // ── Sweeper: release expired holds ─────────────────────────────────
 // Cancels any 'held' booking past its hold_expires_at (freeing the slot in
 // availability, which excludes 'cancelled'), and expires the Stripe session so
 // a late payment can't confirm a slot we've already released.
-async function releaseExpiredHolds() {
+// SPA-CHAT-PAID-001 — it asks Stripe FIRST. A hold that was paid is confirmed,
+// never cancelled; if Stripe can't be reached the hold is kept and tried again
+// next minute (given up on only after HOLD_GRACE_MIN, so a slot can't be stuck
+// for ever).
+const HOLD_GRACE_MIN = 120;
+async function releaseExpiredHolds(io) {
+  await confirmPaidHolds(io);
   const { rows } = await pool.query(
-    `SELECT id FROM appointments WHERE status = 'held' AND hold_expires_at IS NOT NULL AND hold_expires_at < now()`,
+    `SELECT id, hold_expires_at FROM appointments WHERE status = 'held' AND hold_expires_at IS NOT NULL AND hold_expires_at < now()`,
   );
   if (!rows.length) return { released: 0 };
   const s = stripeClient();
   let released = 0;
-  for (const { id } of rows) {
+  for (const { id, hold_expires_at } of rows) {
     try {
-      // Expire the still-pending checkout session(s) for this hold first.
       const links = await pool.query(
         "SELECT stripe_session_id FROM payment_links WHERE appointment_id = $1 AND status = 'pending'",
         [id],
       );
+      const giveUp = Date.now() - new Date(hold_expires_at).getTime() > HOLD_GRACE_MIN * 60_000;
+      let keep = false;
       if (s) {
         for (const l of links.rows) {
-          if (l.stripe_session_id) { try { await s.s.checkout.sessions.expire(l.stripe_session_id, {}, s.opts); } catch (_) { /* may be paid/gone */ } }
+          if (!l.stripe_session_id) continue;
+          const r = await sessionPaid(s, l.stripe_session_id);
+          if (r.paid) { await confirmPaidSession(r.session, io); keep = true; break; }
+          if (r.paid === null && !giveUp) { keep = true; break; }
+          // Not paid → expire the checkout session so it can't be paid late.
+          try { await s.s.checkout.sessions.expire(l.stripe_session_id, {}, s.opts); } catch (_) { /* already expired/gone */ }
         }
       }
+      if (keep) continue;
       await pool.query(
         "UPDATE payment_links SET status = 'expired' WHERE appointment_id = $1 AND status = 'pending'",
         [id],
@@ -434,5 +560,8 @@ module.exports = {
   holdSlot,
   getBookingStatus,
   releaseExpiredHolds,
+  confirmPaidSession,   // SPA-CHAT-PAID-001
+  confirmSessionById,
+  confirmPaidHolds,
   HOLD_TTL_MIN,
 };

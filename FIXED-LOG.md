@@ -40,6 +40,14 @@ finds it).
 
 ---
 
+## SPA-CHAT-PAID-001 — a customer booked in the website chat and paid the deposit, but the booking never reached the till
+- Shop said: Highbury, 2 Jan 2027, through Korakot: "customer booking by website chat, the payment is done but the booking didn't go to the system".
+- Same symptom before: none logged. SPA-CHATBOT-FIX-001 (hold 15 → 30 min, confirmation by email/SMS) touched the same path but not this.
+- Cause: a chat booking is a 30-minute hold that became a booking ONLY when Stripe's webhook arrived. Highbury's cloud received no webhook at all (none in the 7 days of logs), so the customer saw "Payment received" at 09:11 and the sweeper cancelled the held booking at 09:39. The sweeper never asked Stripe whether the hold had been paid. The till's Payment Links list could also mark the link paid while leaving the booking held, to be cancelled the same way.
+- Fix: the commit that adds this entry. One routine (confirmPaidSession) now turns a paid hold into a booking, and four things call it: the thank-you page (Stripe sends the session id back), a once-a-minute check of every waiting hold, the sweeper before it releases anything, and the webhook. If Stripe cannot be reached the hold is kept (up to 2 hours), never cancelled on a guess. The Payment Links list uses the same routine.
+- Check: test/regression/chat-paid.test.js
+- Words: chat, website chat, chatbot, Tara, paid, payment done, deposit, booking missing, booking not in system, didn't go to the system, payment link, hold, จ่ายแล้ว, ไม่เข้าระบบ, แชท, มัดจำ
+
 ## SPA-VOUCHER-ZERO-VALUE-001 — a £0 "free / discount" voucher could not be redeemed at checkout (button greyed at "Redeem £0.00")
 - Shop said: Highbury, 26 Dec 2026: "Redeem 0 ไม่ได้อ่ะค่ะ เป็น v ที่ให้ ลด ฟรี" — a voucher the shop gave away for a discount; staff had typed the 50% discount (£69 → £34.50) and wanted to use up the voucher.
 - Same symptom before: none. (SPA-VOUCHER-ZERO-BILL-001, 18 Nov, was the opposite: a £ voucher against a £0 bill.)

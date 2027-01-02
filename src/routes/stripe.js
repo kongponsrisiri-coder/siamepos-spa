@@ -4,7 +4,7 @@
 
 const express = require('express');
 const { pool } = require('../db/dbAdapter');
-const conciergeOrchestrator = require('../services/conciergeOrchestrator'); // SPA-WHATSAPP-AI-001
+const conciergeTools = require('../services/conciergeTools'); // SPA-WHATSAPP-AI-001 / SPA-CHAT-PAID-001
 
 const router = express.Router();
 const Stripe = require('stripe');
@@ -75,52 +75,11 @@ async function webhookHandler(req, res) {
     // Checkout session completes.
     if (event.type === 'checkout.session.completed') {
       const session = event.data.object;
-      if (session.id) {
-        const { rows } = await pool.query(
-          `UPDATE payment_links SET status = 'paid', paid_at = now()
-           WHERE stripe_session_id = $1 AND status <> 'paid'
-           RETURNING appointment_id, amount`,
-          [session.id],
-        );
-        // A booking deposit link → mark the appointment paid. If it was a
-        // concierge HOLD (status='held'), payment is what CONFIRMS it, so
-        // promote held → booked in the same statement (SPA-WHATSAPP-AI-001).
-        const link = rows[0];
-        if (link && link.appointment_id) {
-          const upd = await pool.query(
-            `UPDATE appointments
-               SET payment_status = 'deposit_paid',
-                   deposit_amount = $2,
-                   deposit_stripe_id = $3,
-                   status = CASE WHEN status = 'held' THEN 'booked' ELSE status END,
-                   hold_expires_at = NULL
-             WHERE id = $1 AND status NOT IN ('cancelled','no_show')
-             RETURNING id, status`,
-            [link.appointment_id, link.amount, session.payment_intent || null],
-          );
-          // Notify the timeline, and — for a WhatsApp booking that just got
-          // paid — send the customer their confirmation on WhatsApp.
-          if (upd.rows[0]) {
-            req.app?.get('io')?.emit('appointment_confirmed', upd.rows[0]);
-            if (upd.rows[0].status === 'booked') {
-              // SPA-CHATBOT-FIX-001 — WhatsApp, email or SMS depending on the channel.
-              conciergeOrchestrator.sendBookingConfirmationAny(link.appointment_id)
-                .catch((e) => console.error('[stripe] chat confirm', e.message));
-              // SPA-PUSH-001 — a chatbot hold only becomes a booking once it is
-              // paid, so this is the moment the shop needs to know about it.
-              (async () => {
-                const { rows: r2 } = await pool.query(
-                  `SELECT a.id, a.starts_at, a.source, c.name AS client_name, t.name AS treatment_name
-                     FROM appointments a
-                     LEFT JOIN clients c ON c.id = a.client_id
-                     LEFT JOIN treatments t ON t.id = a.treatment_id
-                    WHERE a.id = $1`, [link.appointment_id]);
-                if (r2[0]) await require('../services/push').notifyNewBooking(r2[0]);
-              })().catch((e) => console.error('[stripe] push failed', e.message));
-            }
-          }
-        }
-      }
+      // SPA-CHAT-PAID-001 — one shared routine (also used by the thank-you
+      // page and the once-a-minute check, so a booking never depends on this
+      // webhook arriving): marks the link paid, promotes a held chat booking
+      // to booked, tells the till, and sends the customer's confirmation.
+      await conciergeTools.confirmPaidSession(session, req.app?.get('io'));
     }
 
     // A concierge checkout session that EXPIRED without payment → release the

@@ -198,8 +198,14 @@ app.get('/api/app/android', (req, res) => {
 // SPA-PAYLINK-SEND-001 — short payment-link redirect (public; the customer taps it from an SMS/email).
 app.get('/pay/:code', paymentLinkRoutes.resolveShortCode);
 
-app.get('/pay-thanks', (req, res) => {
+app.get('/pay-thanks', async (req, res) => {
   const ok = req.query.status !== 'cancelled';
+  // SPA-CHAT-PAID-001 — confirm the booking now (checked with Stripe), not
+  // whenever a webhook happens to arrive.
+  if (ok && req.query.session_id) {
+    try { await conciergeTools.confirmSessionById(req.query.session_id, req.app.get('io')); }
+    catch (e) { console.error('[pay-thanks] confirm', e.message); }
+  }
   res.type('html').send(`<!doctype html><html><head><meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>SiamEPOS Spa</title></head>
@@ -390,7 +396,7 @@ if (require.main === module) {
       // is customer-facing and always-up; the local till doesn't run holds).
       if ((process.env.DB_MODE || '').toLowerCase() !== 'local') {
         setInterval(() => {
-          conciergeTools.releaseExpiredHolds().catch((e) =>
+          conciergeTools.releaseExpiredHolds(app.get('io')).catch((e) =>
             console.error('[concierge] sweeper', e.message));
         }, 60_000).unref();
       }
